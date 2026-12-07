@@ -153,7 +153,8 @@ void loop() {
     int currentRpm = rpmReader.getCurrentRpm();
     Serial.println(currentRpm);
   }*/
-
+  
+  
   // Handle blinking timing
   unsigned long currentTime = millis();
 
