@@ -14,9 +14,13 @@ class RPMReader {
     unsigned long lastRequest;
 
   public:
+    // Creates an instance of RPMReader
     RPMReader(byte csPin, byte intPin);
+    // Call this once to initialize
     bool init();
+    // Call this as often as needed to get the current RPM
     int getCurrentRpm();
+    // Call this to update the RPM from CAN-bus
     void loop();
 
   private:
