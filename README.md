@@ -26,6 +26,10 @@ Linux and Windows. Add `-PinstallerType=<type>` for an installer instead: `dmg` 
 `deb` or `rpm` on Linux, `msi` or `exe` on Windows (needs the WiX toolset). Build on the OS you are
 packaging for, with Gradle running on JDK 17 or newer.
 
+The application icon is drawn in code by `java/packaging/icon/IconGenerator.java`. After changing
+it, regenerate the icon files from the `java/` directory with
+`java packaging/icon/IconGenerator.java`.
+
 1. **LED layout** – place the LEDs as they sit on the dash. The number of a LED is its position in
    the strip. Double-click to add, drag to move, click to toggle selection, drag on empty space to
    select several, right-click to renumber or delete.

@@ -3,6 +3,7 @@ package se.ryz.shiftlight;
 import com.formdev.flatlaf.FlatDarkLaf;
 
 import javax.swing.BorderFactory;
+import javax.swing.ImageIcon;
 import javax.swing.JButton;
 import javax.swing.JFileChooser;
 import javax.swing.JFrame;
@@ -23,12 +24,15 @@ import javax.swing.filechooser.FileNameExtensionFilter;
 import java.awt.BorderLayout;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
+import java.awt.Image;
+import java.awt.Taskbar;
 import java.awt.Toolkit;
 import java.awt.event.KeyEvent;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
 import java.io.File;
 import java.io.IOException;
+import java.net.URL;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
@@ -132,9 +136,32 @@ public class Shiftlight extends JFrame {
         }).start();
         portBox.addActionListener(e -> serialThread.submit(this::closeLink));
 
+        setAppIcon();
         updateTitle();
         setSize(1400, 950);
         setLocationRelativeTo(null);
+    }
+
+    /** Window icon, and the Dock/taskbar icon when started with gradlew run (the packaged app has its own). */
+    private void setAppIcon() {
+        List<Image> icons = new ArrayList<>();
+        for (int size : new int[]{16, 32, 48, 64, 128, 256}) {
+            URL url = Shiftlight.class.getResource("/icons/icon-" + size + ".png");
+            if (url != null) {
+                icons.add(new ImageIcon(url).getImage());
+            }
+        }
+        if (icons.isEmpty()) {
+            return;
+        }
+        setIconImages(icons);
+        if (Taskbar.isTaskbarSupported() && Taskbar.getTaskbar().isSupported(Taskbar.Feature.ICON_IMAGE)) {
+            try {
+                Taskbar.getTaskbar().setIconImage(icons.get(icons.size() - 1));
+            } catch (UnsupportedOperationException | SecurityException ignored) {
+                // not available on this platform
+            }
+        }
     }
 
     private JMenuBar createMenuBar() {

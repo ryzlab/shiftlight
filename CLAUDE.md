@@ -22,7 +22,7 @@ Firmware compile check (no arduino-cli on PATH; the Arduino IDE bundles one):
 "/Applications/Arduino IDE.app/Contents/Resources/app/lib/backend/resources/arduino-cli" compile --fqbn arduino:avr:uno arduino/shiftlight
 ```
 
-`jpackage` packages the fat jar with a jlinked runtime of `java.base,java.desktop,jdk.unsupported` (from `jdeps`); add a module there if new code uses one. It only builds for the OS it runs on.
+`jpackage` packages the fat jar with a jlinked runtime of `java.base,java.desktop,jdk.unsupported` (from `jdeps`); add a module there if new code uses one. It only builds for the OS it runs on. Icons (`packaging/icon/shiftlight.{icns,ico,png}` for jpackage, `src/main/resources/icons/` for the window/Dock) are generated files: edit `packaging/icon/IconGenerator.java` and rerun `java packaging/icon/IconGenerator.java` from `java/`.
 
 Required Arduino libraries: Adafruit NeoPixel, ArduinoJson 7.x (v7 API: `JsonDocument`), mcp_can. `arduino/poll.ino` is a standalone CAN test sketch, not part of the firmware.
 

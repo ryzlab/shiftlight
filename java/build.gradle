@@ -74,7 +74,11 @@ tasks.register('jpackage', Exec) {
     def javaHome = javaToolchains.launcherFor(java.toolchain).get().metadata.installationPath.asFile
     def jpackageExe = new File(javaHome, 'bin/jpackage' + (os.windows ? '.exe' : ''))
 
+    // Icon drawn by packaging/icon/IconGenerator.java.
+    def icon = file("packaging/icon/shiftlight." + (os.macOsX ? 'icns' : os.windows ? 'ico' : 'png'))
+
     inputs.files(jpackageInput)
+    inputs.file(icon)
     inputs.property('installerType', type)
     outputs.dir(dest)
 
@@ -94,6 +98,7 @@ tasks.register('jpackage', Exec) {
                '--input', inputDir.absolutePath,
                '--main-jar', "${project.name}-${project.version}.jar",
                '--main-class', application.mainClass.get(),
+               '--icon', icon.absolutePath,
                '--dest', dest.absolutePath,
                // Modules found with jdeps; jdk.unsupported is used by Gson when available.
                '--add-modules', 'java.base,java.desktop,jdk.unsupported',
