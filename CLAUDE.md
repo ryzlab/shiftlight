@@ -13,6 +13,7 @@ Desktop app (run from `java/`, Gradle wrapper, Java 17 target):
 ./gradlew jar                                   # fat jar: build/libs/shiftlight-1.0-SNAPSHOT.jar
 ./gradlew test                                  # all tests
 ./gradlew test --tests 'se.ryz.shiftlight.EffectTest.blinksWithInterpolatedInterval'   # one test
+./gradlew jpackage                              # app with bundled runtime: build/jpackage/ (-PinstallerType=dmg|pkg|deb|rpm|msi|exe)
 ```
 
 Firmware compile check (no arduino-cli on PATH; the Arduino IDE bundles one):
@@ -20,6 +21,8 @@ Firmware compile check (no arduino-cli on PATH; the Arduino IDE bundles one):
 ```
 "/Applications/Arduino IDE.app/Contents/Resources/app/lib/backend/resources/arduino-cli" compile --fqbn arduino:avr:uno arduino/shiftlight
 ```
+
+`jpackage` packages the fat jar with a jlinked runtime of `java.base,java.desktop,jdk.unsupported` (from `jdeps`); add a module there if new code uses one. It only builds for the OS it runs on.
 
 Required Arduino libraries: Adafruit NeoPixel, ArduinoJson 7.x (v7 API: `JsonDocument`), mcp_can. `arduino/poll.ino` is a standalone CAN test sketch, not part of the firmware.
 

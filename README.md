@@ -17,7 +17,14 @@ cd java
 ./gradlew run                 # start the application
 ./gradlew jar                 # build/libs/shiftlight-1.0-SNAPSHOT.jar (runs with java -jar)
 ./gradlew test
+./gradlew jpackage            # desktop app with bundled Java runtime, see below
 ```
+
+`./gradlew jpackage` builds a stand-alone application that needs no installed Java, using the
+JDK's `jpackage` tool: `build/jpackage/Shiftlight.app` on macOS and `build/jpackage/Shiftlight/` on
+Linux and Windows. Add `-PinstallerType=<type>` for an installer instead: `dmg` or `pkg` on macOS,
+`deb` or `rpm` on Linux, `msi` or `exe` on Windows (needs the WiX toolset). Build on the OS you are
+packaging for, with Gradle running on JDK 17 or newer.
 
 1. **LED layout** – place the LEDs as they sit on the dash. The number of a LED is its position in
    the strip. Double-click to add, drag to move, click to toggle selection, drag on empty space to

@@ -1,7 +1,6 @@
 plugins {
     id 'java'
     id 'application'
-    id 'org.graalvm.buildtools.native' version '0.10.1'
 }
 
 group = 'se.ryz.shiftlight'
@@ -17,6 +16,7 @@ dependencies {
     implementation 'com.formdev:flatlaf:3.5.4'
     testImplementation platform('org.junit:junit-bom:5.10.0')
     testImplementation 'org.junit.jupiter:junit-jupiter'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 }
 
 test {
@@ -30,12 +30,6 @@ java {
 
 application {
     mainClass = 'se.ryz.shiftlight.Shiftlight'
-}
-
-// The GraalVM plugin adds outputs to 'run' (for its tracing agent), which makes Gradle
-// consider the task up-to-date and skip starting the application. Always run it.
-tasks.named('run') {
-    outputs.upToDateWhen { false }
 }
 
 jar {
@@ -53,19 +47,66 @@ jar {
     duplicatesStrategy = DuplicatesStrategy.EXCLUDE
 }
 
-// To create a native binary, run: ./gradlew nativeCompile
-// The native binary will be created at: build/native/nativeCompile/shiftlight (or shiftlight.exe on Windows)
-graalvmNative {
-    binaries {
-        main {
-            mainClass = 'se.ryz.shiftlight.Shiftlight'
-            imageName = 'shiftlight'
-            javaLauncher = javaToolchains.launcherFor {
-                languageVersion = JavaLanguageVersion.of(17)
-            }
-        }
-    }
-    
-    toolchainDetection = false
+// Desktop application with a bundled Java runtime, built with the JDK's jpackage tool.
+//   ./gradlew jpackage                      app image: build/jpackage/Shiftlight.app (macOS),
+//                                           build/jpackage/Shiftlight/ (Linux, Windows)
+//   ./gradlew jpackage -PinstallerType=dmg  installer instead: dmg/pkg (macOS), deb/rpm (Linux),
+//                                           msi/exe (Windows, needs the WiX toolset)
+// jpackage cannot cross-build: run it on the OS you are packaging for. It uses the JDK that
+// runs Gradle, which must be JDK 17 or newer.
+def appName = 'Shiftlight'
+def appVersion = '1.0.0'   // jpackage needs a plain numeric version
+
+def jpackageInput = tasks.register('jpackageInput', Sync) {
+    from tasks.named('jar')
+    into layout.buildDirectory.dir('jpackage-input')
 }
 
+tasks.register('jpackage', Exec) {
+    group = 'distribution'
+    description = 'Builds a native desktop application with a bundled Java runtime.'
+    dependsOn jpackageInput
+
+    def os = org.gradle.internal.os.OperatingSystem.current()
+    def type = project.findProperty('installerType') ?: 'app-image'
+    def dest = layout.buildDirectory.dir('jpackage').get().asFile
+    def inputDir = layout.buildDirectory.dir('jpackage-input').get().asFile
+    def javaHome = javaToolchains.launcherFor(java.toolchain).get().metadata.installationPath.asFile
+    def jpackageExe = new File(javaHome, 'bin/jpackage' + (os.windows ? '.exe' : ''))
+
+    inputs.files(jpackageInput)
+    inputs.property('installerType', type)
+    outputs.dir(dest)
+
+    doFirst {
+        if (!jpackageExe.exists()) {
+            throw new GradleException("jpackage not found at ${jpackageExe}. Run Gradle with JDK 17 or newer.")
+        }
+        dest.deleteDir()   // jpackage refuses to overwrite an existing app
+    }
+
+    def cmd = [jpackageExe.absolutePath,
+               '--type', type,
+               '--name', appName,
+               '--app-version', appVersion,
+               '--vendor', 'ryz.se',
+               '--description', 'Shift light effect designer',
+               '--input', inputDir.absolutePath,
+               '--main-jar', "${project.name}-${project.version}.jar",
+               '--main-class', application.mainClass.get(),
+               '--dest', dest.absolutePath,
+               // Modules found with jdeps; jdk.unsupported is used by Gson when available.
+               '--add-modules', 'java.base,java.desktop,jdk.unsupported',
+               '--jlink-options', '--strip-debug --no-man-pages --no-header-files']
+    if (os.macOsX) {
+        cmd += ['--mac-package-identifier', 'se.ryz.shiftlight']
+    }
+    if (type != 'app-image') {
+        if (os.windows) {
+            cmd += ['--win-menu', '--win-shortcut', '--win-dir-chooser']
+        } else if (os.linux) {
+            cmd += ['--linux-shortcut', '--linux-menu-group', 'Utility']
+        }
+    }
+    commandLine cmd
+}
