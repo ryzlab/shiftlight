@@ -1,0 +1,51 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+A configurable car shift light: a Java Swing desktop app designs LED effects and programs them over serial into an Arduino, which reads RPM from the CAN bus and drives an APA-106 LED strip. `INSTRUCTIONS.md` is the original specification; `README.md` documents usage, the file format and the serial protocol.
+
+## Commands
+
+Desktop app (run from `java/`, Gradle wrapper, Java 17 target):
+
+```
+./gradlew run                                   # start the app
+./gradlew jar                                   # fat jar: build/libs/shiftlight-1.0-SNAPSHOT.jar
+./gradlew test                                  # all tests
+./gradlew test --tests 'se.ryz.shiftlight.EffectTest.blinksWithInterpolatedInterval'   # one test
+```
+
+Firmware compile check (no arduino-cli on PATH; the Arduino IDE bundles one):
+
+```
+"/Applications/Arduino IDE.app/Contents/Resources/app/lib/backend/resources/arduino-cli" compile --fqbn arduino:avr:uno arduino/shiftlight
+```
+
+Required Arduino libraries: Adafruit NeoPixel, ArduinoJson 7.x (v7 API: `JsonDocument`), mcp_can. `arduino/poll.ino` is a standalone CAN test sketch, not part of the firmware.
+
+## Architecture
+
+The core concept is an **effect**: a set of LEDs, an RPM range, start/end color, a pattern (solid/blink/fade) and start/end interval (ms for one full on/off cycle). Within the range, color and interval are linearly interpolated; outside it the effect does nothing. Effects are evaluated in row order, later rows override earlier ones per LED, and LEDs touched by no active effect are off.
+
+**This evaluation exists twice and must stay identical**: `EffectEngine` + `Effect.lerp/colorAt/intervalAt` (Java simulator) and `Effects::render` (`arduino/shiftlight/Effects.cpp`). Both use the same integer lerp `from + (to-from)*(rpm-start)/(end-start)`, a 16-bit cycle phase per effect advanced by `dt*65536/interval` *after* computing the level, phase reset to 0 when the effect is inactive, blink = on while phase < 32768, fade = triangle wave starting bright (firmware additionally applies `gamma8`). Change both sides together.
+
+**LED indexing**: 0-based internally (Java model, firmware mask bits), 1-based in the UI and in saved JSON files (`ProjectIO` converts). LED order in `Project.leds` is the physical strip order; removing/renumbering LEDs goes through `Project.removeLed/moveLed`, which return an old→new index map that also remaps every effect and (via `AppModel.ledsRenumbered`) the selection.
+
+### Desktop app (`java/src/main/java/se/ryz/shiftlight`)
+
+- `AppModel` is the shared state (project, file/dirty flag, selected LEDs, selected effect, simulator RPM) with a listener interface. `fireProjectChanged(structural)`: `true` when LEDs/effects are added, removed or reordered (the `TimelinePanel` rebuilds its rows), `false` for value edits (rows only refresh). Timeline bar dragging must fire non-structural changes, or the row being dragged is rebuilt mid-drag.
+- Selecting an effect row copies its LEDs into the LED selection and loads the `EffectEditorPanel`; edits are applied only through "Update effect".
+- `TimelinePanel` aligns its ruler and lanes through a fixed `INFO_WIDTH` left column and a `Scrollable` rows panel that tracks viewport width; `rpmToX/xToRpm` are the shared mapping.
+- `ArduinoLink` is the serial client (jSerialComm, Gson). In `Shiftlight`, all serial I/O runs on one single-thread executor (`serialThread`), and the `link` field is only touched there. Live preview coalesces RPM sends and re-sends every second, because the firmware's simulated RPM expires after 2 s.
+- UI theme is FlatLaf dark (`FlatDarkLaf.setup()` in `main`).
+
+### Firmware (`arduino/shiftlight`)
+
+- `shiftlight.ino`: serial JSON command handling (`hello`, `begin`/`effect`/`end` programming, `rpm` simulation override), frame loop every 10 ms, `strip.show()` only when the pixel hash changed.
+- `Effects`: EEPROM layout (5-byte header with magic `'S','L'`, then packed 23-byte `Effect` structs). Effects are read from EEPROM on every frame rather than cached in RAM (Uno has 2 KB RAM). `begin` invalidates the header so an interrupted transfer never leaves a half-written program. Limits: `MAX_LEDS = 64`, `MAX_EFFECTS = 48`, further capped by EEPROM size (44 on an Uno); the Java constants in `ArduinoLink` mirror these.
+- `RPMReader`: MCP2515 over SPI, OBD-II PID 0x0C polled at 10 Hz, reports 0 after 1 s without a response. `init()` returns false instead of hanging, so the firmware works on the bench without CAN.
+- Pins: LED data D4, MCP2515 CS D10 / INT D2. Strip uses `NEO_RGB` ordering for the APA-106.
+
+### Serial protocol constraints
+
+115200 baud, one JSON object per line, each command answered by exactly one `{"ok":...}` line; the host ignores any other output (mcp_can prints debug text). `strip.show()` disables interrupts and can drop incoming UART bytes, so the host sends a bare `\n` and waits ~15 ms before every command, and the firmware pauses LED updates from the first received byte until a non-empty line has been handled (or 100 ms pass without bytes). Don't widen this pause into a fixed delay after traffic: live preview sends RPM continuously and the LEDs would lag behind the slider. Opening the port resets the Arduino; `ArduinoLink.open` waits for `{"ready":true}` and then retries `hello`. Effect LED sets travel as a hex bitmask string (bit n = LED n+1) to keep lines under the firmware's 192-byte line buffer.

@@ -1,0 +1,216 @@
+{
+  "format": "shiftlight",
+  "version": 1,
+  "leds": [
+    {
+      "x": 440,
+      "y": 210
+    },
+    {
+      "x": 470,
+      "y": 140
+    },
+    {
+      "x": 440,
+      "y": 70
+    },
+    {
+      "x": 360,
+      "y": 30
+    },
+    {
+      "x": 270,
+      "y": 70
+    },
+    {
+      "x": 230,
+      "y": 140
+    },
+    {
+      "x": 270,
+      "y": 210
+    },
+    {
+      "x": 360,
+      "y": 260
+    },
+    {
+      "x": 360,
+      "y": 200
+    },
+    {
+      "x": 290,
+      "y": 140
+    },
+    {
+      "x": 360,
+      "y": 80
+    },
+    {
+      "x": 420,
+      "y": 140
+    },
+    {
+      "x": 360,
+      "y": 140
+    }
+  ],
+  "effects": [
+    {
+      "leds": [
+        1
+      ],
+      "startRpm": 0,
+      "endRpm": 650,
+      "startColor": "#00C800",
+      "endColor": "#00FF00",
+      "pattern": "solid",
+      "startInterval": 1000,
+      "endInterval": 100
+    },
+    {
+      "leds": [
+        2
+      ],
+      "startRpm": 600,
+      "endRpm": 1300,
+      "startColor": "#00C800",
+      "endColor": "#00FF00",
+      "pattern": "solid",
+      "startInterval": 1000,
+      "endInterval": 100
+    },
+    {
+      "leds": [
+        3
+      ],
+      "startRpm": 1200,
+      "endRpm": 1900,
+      "startColor": "#00C800",
+      "endColor": "#00FF00",
+      "pattern": "solid",
+      "startInterval": 1000,
+      "endInterval": 100
+    },
+    {
+      "leds": [
+        4
+      ],
+      "startRpm": 1850,
+      "endRpm": 2550,
+      "startColor": "#00C800",
+      "endColor": "#00FF00",
+      "pattern": "solid",
+      "startInterval": 1000,
+      "endInterval": 100
+    },
+    {
+      "leds": [
+        5
+      ],
+      "startRpm": 2550,
+      "endRpm": 3250,
+      "startColor": "#00C800",
+      "endColor": "#00FF00",
+      "pattern": "solid",
+      "startInterval": 1000,
+      "endInterval": 100
+    },
+    {
+      "leds": [
+        6
+      ],
+      "startRpm": 3100,
+      "endRpm": 3800,
+      "startColor": "#00C800",
+      "endColor": "#00FF00",
+      "pattern": "solid",
+      "startInterval": 1000,
+      "endInterval": 100
+    },
+    {
+      "leds": [
+        7
+      ],
+      "startRpm": 3700,
+      "endRpm": 4400,
+      "startColor": "#00C800",
+      "endColor": "#00FF00",
+      "pattern": "solid",
+      "startInterval": 1000,
+      "endInterval": 100
+    },
+    {
+      "leds": [
+        8
+      ],
+      "startRpm": 4400,
+      "endRpm": 5100,
+      "startColor": "#00C800",
+      "endColor": "#00FF00",
+      "pattern": "solid",
+      "startInterval": 1000,
+      "endInterval": 100
+    },
+    {
+      "leds": [
+        9
+      ],
+      "startRpm": 5050,
+      "endRpm": 5750,
+      "startColor": "#00C800",
+      "endColor": "#00FF00",
+      "pattern": "solid",
+      "startInterval": 1000,
+      "endInterval": 100
+    },
+    {
+      "leds": [
+        10
+      ],
+      "startRpm": 5700,
+      "endRpm": 6400,
+      "startColor": "#00C800",
+      "endColor": "#00FF00",
+      "pattern": "solid",
+      "startInterval": 1000,
+      "endInterval": 100
+    },
+    {
+      "leds": [
+        11
+      ],
+      "startRpm": 6350,
+      "endRpm": 7050,
+      "startColor": "#00C800",
+      "endColor": "#00FF00",
+      "pattern": "solid",
+      "startInterval": 1000,
+      "endInterval": 100
+    },
+    {
+      "leds": [
+        12
+      ],
+      "startRpm": 7050,
+      "endRpm": 7750,
+      "startColor": "#00C800",
+      "endColor": "#00FF00",
+      "pattern": "solid",
+      "startInterval": 1000,
+      "endInterval": 100
+    },
+    {
+      "leds": [
+        13
+      ],
+      "startRpm": 7650,
+      "endRpm": 8350,
+      "startColor": "#00C800",
+      "endColor": "#00FF00",
+      "pattern": "solid",
+      "startInterval": 1000,
+      "endInterval": 100
+    }
+  ]
+}

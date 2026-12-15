@@ -93,5 +93,5 @@ are ignored. At startup the firmware prints `{"ready":true}`.
 | `{"cmd":"rpm","rpm":4500}` | Simulated RPM for 2 s (live preview); `-1` returns to the CAN reading |
 
 Before each command the desktop application sends a single newline and waits briefly. Updating the
-LED strip blocks interrupts and can drop serial bytes, so the firmware pauses LED updates as soon
-as it sees traffic.
+LED strip blocks interrupts and can drop serial bytes, so the firmware pauses LED updates from that
+newline until the command has been handled (at most 100 ms if no command follows).

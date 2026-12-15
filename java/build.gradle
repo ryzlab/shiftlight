@@ -32,6 +32,12 @@ application {
     mainClass = 'se.ryz.shiftlight.Shiftlight'
 }
 
+// The GraalVM plugin adds outputs to 'run' (for its tracing agent), which makes Gradle
+// consider the task up-to-date and skip starting the application. Always run it.
+tasks.named('run') {
+    outputs.upToDateWhen { false }
+}
+
 jar {
     manifest {
         attributes(

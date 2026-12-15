@@ -24,8 +24,10 @@ const int PROTOCOL_VERSION = 1;
 // Frame interval for LED updates.
 const unsigned long FRAME_MS = 10;
 // Updating the strip disables interrupts, which can make the UART drop bytes.
-// While serial traffic is going on we therefore pause LED updates.
-const unsigned long SERIAL_QUIET_MS = 300;
+// The host sends a lone newline before each command; from then until the
+// command has been handled, LED updates are paused. If the command never
+// arrives, updates resume after this timeout.
+const unsigned long SERIAL_QUIET_MS = 100;
 // An RPM sent from the desktop simulator overrides the CAN reading this long.
 const unsigned long SIMULATED_RPM_TIMEOUT_MS = 2000;
 
@@ -37,6 +39,7 @@ bool canOk = false;
 int simulatedRpm = -1;
 unsigned long simulatedRpmAt = 0;
 unsigned long lastSerialByteAt = 0;
+bool commandPending = false;  // bytes received since the last handled command
 unsigned long lastFrameAt = 0;
 bool showPending = true;
 
@@ -176,12 +179,14 @@ void readSerial() {
   while (Serial.available()) {
     char c = Serial.read();
     lastSerialByteAt = millis();
+    commandPending = true;
     if (c == '\n' || c == '\r') {
       if (lineOverflow) {
         replyError(F("line too long"));
       } else if (lineLength > 0) {
         line[lineLength] = '\0';
         handleLine(line);
+        commandPending = false;  // done: the LEDs may update right away
       }
       lineLength = 0;
       lineOverflow = false;
@@ -224,7 +229,7 @@ void loop() {
     if (effects.render(currentRpm(), now)) {
       showPending = true;
     }
-    bool serialBusy = now - lastSerialByteAt < SERIAL_QUIET_MS;
+    bool serialBusy = commandPending && now - lastSerialByteAt < SERIAL_QUIET_MS;
     if (showPending && !serialBusy && !effects.isProgramming()) {
       strip.show();
       showPending = false;
