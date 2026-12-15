@@ -1,3 +1,7 @@
 kicad/shiftlight/.history
 kicad/shiftlight/d/
 kicad/shiftlight/~shiftlight.kicad_pro.lck
+
+# Editor and OS files
+.vscode/
+.DS_Store
