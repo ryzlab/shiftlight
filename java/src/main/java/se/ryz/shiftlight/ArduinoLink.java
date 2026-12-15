@@ -1,0 +1,229 @@
+package se.ryz.shiftlight;
+
+import com.fazecast.jSerialComm.SerialPort;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+
+import java.io.Closeable;
+import java.io.IOException;
+import java.math.BigInteger;
+import java.nio.charset.StandardCharsets;
+import java.util.function.Consumer;
+
+/**
+ * Serial connection to the shift light firmware. One JSON object per line in both directions;
+ * every command is answered with {"ok":true,...} or {"ok":false,"error":"..."}. Lines that are not
+ * such answers (debug output) are ignored.
+ *
+ * <pre>
+ * {"cmd":"hello"}                                   -> {"ok":true,"fw":"shiftlight","maxLeds":64,"maxEffects":44,...}
+ * {"cmd":"begin","leds":13,"effects":2}            -> {"ok":true}
+ * {"cmd":"effect","leds":"0B","rpm":[1000,2000],"color":["0000FF","FF0000"],
+ *  "pattern":"blink","interval":[1000,100]}        -> {"ok":true}   (once per effect, in order)
+ * {"cmd":"end"}                                     -> {"ok":true}   (program stored in EEPROM)
+ * {"cmd":"rpm","rpm":4500}                          -> {"ok":true}   (simulated RPM for 2 s, -1 = stop)
+ * </pre>
+ * "leds" in an effect is a hex bit mask: bit n is LED n+1.
+ */
+public class ArduinoLink implements Closeable {
+    public static final int BAUD_RATE = 115200;
+    /** Limits of the firmware (MAX_LEDS / MAX_EFFECTS in Effects.h). */
+    public static final int MAX_LEDS = 64;
+    public static final int MAX_EFFECTS = 48;
+
+    private final SerialPort port;
+    private final StringBuilder buffer = new StringBuilder();
+    private JsonObject info;
+
+    private ArduinoLink(SerialPort port) {
+        this.port = port;
+    }
+
+    public String portPath() {
+        return port.getSystemPortPath();
+    }
+
+    /** Opens the port and waits for the firmware to answer (the Arduino resets when the port opens). */
+    public static ArduinoLink open(String portPath) throws IOException {
+        SerialPort port = SerialPort.getCommPort(portPath);
+        port.setComPortParameters(BAUD_RATE, 8, SerialPort.ONE_STOP_BIT, SerialPort.NO_PARITY);
+        port.setComPortTimeouts(SerialPort.TIMEOUT_READ_SEMI_BLOCKING, 50, 0);
+        if (!port.openPort()) {
+            throw new IOException("Could not open " + portPath);
+        }
+        ArduinoLink link = new ArduinoLink(port);
+        try {
+            link.handshake();
+            return link;
+        } catch (IOException e) {
+            link.close();
+            throw e;
+        }
+    }
+
+    private void handshake() throws IOException {
+        // Give the bootloader time to start the sketch; it prints {"ready":true} when up.
+        long readyDeadline = System.currentTimeMillis() + 2500;
+        while (System.currentTimeMillis() < readyDeadline) {
+            String line = readLine(readyDeadline);
+            if (line != null && line.contains("\"ready\"")) {
+                break;
+            }
+        }
+        IOException last = null;
+        for (int attempt = 0; attempt < 6; attempt++) {
+            try {
+                info = send(command("hello"), 700);
+                if (!"shiftlight".equals(info.has("fw") ? info.get("fw").getAsString() : null)) {
+                    throw new IOException("The device on " + portPath() + " is not running the shift light firmware");
+                }
+                return;
+            } catch (IOException e) {
+                last = e;
+            }
+        }
+        throw new IOException("No answer from the shift light on " + portPath()
+                + ". Is the firmware uploaded?" + (last != null ? " (" + last.getMessage() + ")" : ""));
+    }
+
+    /** The answer to "hello": firmware limits and what is currently stored. */
+    public JsonObject info() {
+        return info;
+    }
+
+    public static JsonObject command(String name) {
+        JsonObject o = new JsonObject();
+        o.addProperty("cmd", name);
+        return o;
+    }
+
+    /** Sends a command and waits for its answer. Throws if the firmware reports an error. */
+    public synchronized JsonObject send(JsonObject cmd, long timeoutMs) throws IOException {
+        // A lone newline first: the firmware pauses LED updates (which block interrupts and can
+        // drop serial bytes) as soon as it sees traffic.
+        write("\n");
+        sleep(15);
+        buffer.setLength(0);
+        write(cmd + "\n");
+        long deadline = System.currentTimeMillis() + timeoutMs;
+        while (true) {
+            String line = readLine(deadline);
+            if (line == null) {
+                throw new IOException("Timeout waiting for answer to " + cmd.get("cmd").getAsString());
+            }
+            if (!line.startsWith("{")) {
+                continue;
+            }
+            JsonObject answer;
+            try {
+                answer = JsonParser.parseString(line).getAsJsonObject();
+            } catch (RuntimeException e) {
+                continue;
+            }
+            if (!answer.has("ok")) {
+                continue;
+            }
+            if (!answer.get("ok").getAsBoolean()) {
+                throw new IOException("Arduino: " + (answer.has("error") ? answer.get("error").getAsString() : "error"));
+            }
+            return answer;
+        }
+    }
+
+    /** Stores all effects in the Arduino's EEPROM. */
+    public void program(Project project, Consumer<String> progress) throws IOException {
+        int maxLeds = info.has("maxLeds") ? info.get("maxLeds").getAsInt() : MAX_LEDS;
+        int maxEffects = info.has("maxEffects") ? info.get("maxEffects").getAsInt() : MAX_EFFECTS;
+        if (project.leds.size() > maxLeds) {
+            throw new IOException("Too many LEDs: " + project.leds.size() + " (the Arduino supports " + maxLeds + ")");
+        }
+        if (project.effects.size() > maxEffects) {
+            throw new IOException("Too many effects: " + project.effects.size() + " (the Arduino can store " + maxEffects + ")");
+        }
+        JsonObject begin = command("begin");
+        begin.addProperty("leds", project.leds.size());
+        begin.addProperty("effects", project.effects.size());
+        send(begin, 2000);
+        for (int i = 0; i < project.effects.size(); i++) {
+            progress.accept("Sending effect " + (i + 1) + " of " + project.effects.size() + "…");
+            send(effectCommand(project.effects.get(i)), 2000);
+        }
+        send(command("end"), 3000);
+    }
+
+    public static JsonObject effectCommand(Effect e) {
+        JsonObject o = command("effect");
+        BigInteger mask = BigInteger.ZERO;
+        for (int led : e.leds) {
+            mask = mask.setBit(led);
+        }
+        o.addProperty("leds", mask.toString(16).toUpperCase());
+        o.add("rpm", pair(e.startRpm, e.endRpm));
+        JsonArray colors = new JsonArray();
+        colors.add(ProjectIO.toHex(e.startColor, ""));
+        colors.add(ProjectIO.toHex(e.endColor, ""));
+        o.add("color", colors);
+        o.addProperty("pattern", e.pattern.id());
+        o.add("interval", pair(e.startInterval, e.endInterval));
+        return o;
+    }
+
+    private static JsonArray pair(int a, int b) {
+        JsonArray arr = new JsonArray();
+        arr.add(a);
+        arr.add(b);
+        return arr;
+    }
+
+    /** Sets the simulated RPM on the Arduino, -1 returns to the CAN bus reading. */
+    public void sendRpm(int rpm) throws IOException {
+        JsonObject o = command("rpm");
+        o.addProperty("rpm", rpm);
+        send(o, 1000);
+    }
+
+    private void write(String s) throws IOException {
+        byte[] bytes = s.getBytes(StandardCharsets.US_ASCII);
+        if (port.writeBytes(bytes, bytes.length) != bytes.length) {
+            throw new IOException("Write to " + portPath() + " failed");
+        }
+    }
+
+    /** Reads one line, or returns null when the deadline passes. */
+    private String readLine(long deadline) throws IOException {
+        byte[] chunk = new byte[256];
+        while (true) {
+            int nl = buffer.indexOf("\n");
+            if (nl >= 0) {
+                String line = buffer.substring(0, nl).trim();
+                buffer.delete(0, nl + 1);
+                if (line.isEmpty()) {
+                    continue;
+                }
+                return line;
+            }
+            if (System.currentTimeMillis() >= deadline) {
+                return null;
+            }
+            int n = port.readBytes(chunk, chunk.length);
+            if (n < 0) {
+                throw new IOException("Connection to " + portPath() + " lost");
+            }
+            buffer.append(new String(chunk, 0, n, StandardCharsets.ISO_8859_1));
+        }
+    }
+
+    private static void sleep(long ms) {
+        try {
+            Thread.sleep(ms);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    @Override
+    public void close() {
+        port.closePort();
+    }
+}

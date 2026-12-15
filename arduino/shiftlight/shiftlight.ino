@@ -1,247 +1,233 @@
+// Shift light firmware.
+//
+// Reads the engine RPM from the CAN bus and drives an APA-106 LED strip
+// according to the effects programmed from the desktop application.
+//
+// Serial protocol (115200 baud): one JSON object per line, every command is
+// answered with one JSON line {"ok":true,...} or {"ok":false,"error":"..."}.
+// See README.md in the repository root for the full description.
 
 #include <SPI.h>
 #include "mcp_can.h"
 #include "RPMReader.h"
 #include <ArduinoJson.h>
 #include <Adafruit_NeoPixel.h>
-#include "Display.h"
+#include "Effects.h"
 
-// Error and success message prefixes
-const char* ERROR_PREFIX = "ERR: ";
-
+const long BAUD_RATE = 115200;
 const int CS_PIN = 10;   // MCP2515 CS pin
 const int INT_PIN = 2;   // MCP2515 INT pin
+const int LED_PIN = 4;   // LED strip data pin
+const int MAX_RPM = 9999;
+const int PROTOCOL_VERSION = 1;
+
+// Frame interval for LED updates.
+const unsigned long FRAME_MS = 10;
+// Updating the strip disables interrupts, which can make the UART drop bytes.
+// While serial traffic is going on we therefore pause LED updates.
+const unsigned long SERIAL_QUIET_MS = 300;
+// An RPM sent from the desktop simulator overrides the CAN reading this long.
+const unsigned long SIMULATED_RPM_TIMEOUT_MS = 2000;
 
 RPMReader rpmReader(CS_PIN, INT_PIN);
+Adafruit_NeoPixel strip(0, LED_PIN, NEO_RGB + NEO_KHZ800);
+Effects effects(&strip);
 
-#define LED_PIN 4
-#define NUM_LEDS 13
+bool canOk = false;
+int simulatedRpm = -1;
+unsigned long simulatedRpmAt = 0;
+unsigned long lastSerialByteAt = 0;
+unsigned long lastFrameAt = 0;
+bool showPending = true;
 
-Adafruit_NeoPixel strip = Adafruit_NeoPixel(NUM_LEDS, LED_PIN, NEO_RGB + NEO_KHZ800);
+const int LINE_SIZE = 192;
+char line[LINE_SIZE];
+int lineLength = 0;
+bool lineOverflow = false;
 
-Display display(&strip);  // Pass pointer to strip
+void replyOk() {
+  Serial.println(F("{\"ok\":true}"));
+}
 
-const int MAX_LINE_LENGTH = 80;
-static int inputIndex = 0;  // Current position in buffer
-static bool discardingLine = false;  // Flag to track if we're discarding a line
-bool readingImages = false;  // Flag to track if we're in image reading mode
+void replyError(const __FlashStringHelper* message) {
+  Serial.print(F("{\"ok\":false,\"error\":\""));
+  Serial.print(message);
+  Serial.println(F("\"}"));
+}
 
-bool readSerialLine(char* line, int lineSize) {
-  // Only process one character per call (non-blocking)
-  if (!Serial.available()) {
-    return false;
+void replyHello() {
+  JsonDocument doc;
+  doc["ok"] = true;
+  doc["fw"] = "shiftlight";
+  doc["version"] = PROTOCOL_VERSION;
+  doc["maxLeds"] = MAX_LEDS;
+  doc["maxEffects"] = effects.maxEffects();
+  doc["leds"] = effects.numLeds();
+  doc["effects"] = effects.numEffects();
+  doc["can"] = canOk;
+  doc["rpm"] = rpmReader.getCurrentRpm();
+  serializeJson(doc, Serial);
+  Serial.println();
+}
+
+int hexValue(char c) {
+  if (c >= '0' && c <= '9') return c - '0';
+  if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+  if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+  return -1;
+}
+
+// Parses a big-endian hex string; LED i is bit i. "0B" = LEDs 0, 1 and 3.
+bool parseMask(const char* hex, uint8_t* mask) {
+  memset(mask, 0, MASK_BYTES);
+  if (hex == nullptr) return false;
+  int len = strlen(hex);
+  for (int i = 0; i < len; i++) {
+    int v = hexValue(hex[len - 1 - i]);
+    if (v < 0) return false;
+    int bit = i * 4;
+    if (v != 0 && bit >= MAX_LEDS) return false;
+    if (bit < MAX_LEDS) mask[bit >> 3] |= v << (bit & 7);
   }
-  
-  char inChar = (char)Serial.read();
-  
-  if (inChar == '\n' || inChar == '\r') {
-    if (discardingLine) {
-      // Finished discarding the long line, reset flag
-      Serial.print(ERROR_PREFIX);
-      Serial.println("Line too long, discarded");
-      discardingLine = false;
-      inputIndex = 0;
-      if (line != nullptr && lineSize > 0) {
-        line[0] = '\0';
-      }
-      return false;
-    }
-    
-    // Process the line if we have data
-    if (inputIndex > 0 && line != nullptr && lineSize > 0) {
-      // Null-terminate the buffer
-      line[inputIndex] = '\0';
-      
-      // Find start of non-whitespace
-      int start = 0;
-      while (start < inputIndex && (line[start] == ' ' || line[start] == '\t')) {
-        start++;
-      }
-      
-      // Find end of non-whitespace
-      int end = inputIndex - 1;
-      while (end >= start && (line[end] == ' ' || line[end] == '\t' || line[end] == '\r' || line[end] == '\n')) {
-        end--;
-      }
-      
-      // Calculate trimmed length
-      int trimmedLength = end - start + 1;
-      
-      // Ignore empty lines (after trimming)
-      if (trimmedLength <= 0) {
-        inputIndex = 0;
-        line[0] = '\0';
-        return false;
-      }
-      
-      // Ignore lines starting with #
-      if (line[start] == '#') {
-        inputIndex = 0;
-        line[0] = '\0';
-        return false;
-      }
-      
-      // Shift trimmed content to start of buffer if needed
-      if (start > 0) {
-        int copyLength = (trimmedLength < lineSize - 1) ? trimmedLength : lineSize - 1;
-        for (int i = 0; i < copyLength; i++) {
-          line[i] = line[start + i];
-        }
-        line[copyLength] = '\0';
-      } else {
-        // Just truncate at the end
-        int truncateLength = (trimmedLength < lineSize - 1) ? trimmedLength : lineSize - 1;
-        line[truncateLength] = '\0';
-      }
-      
-      inputIndex = 0;
-      return true;
-    }
-    
-    // No data or invalid parameters
-    inputIndex = 0;
-    if (line != nullptr && lineSize > 0) {
-      line[0] = '\0';
-    }
-    return false;
+  return true;
+}
+
+// Parses "RRGGBB".
+bool parseColor(const char* hex, uint8_t* rgb) {
+  if (hex == nullptr || strlen(hex) != 6) return false;
+  for (int i = 0; i < 3; i++) {
+    int hi = hexValue(hex[i * 2]);
+    int lo = hexValue(hex[i * 2 + 1]);
+    if (hi < 0 || lo < 0) return false;
+    rgb[i] = hi * 16 + lo;
+  }
+  return true;
+}
+
+bool parsePattern(const char* name, uint8_t* pattern) {
+  if (name == nullptr) return false;
+  if (strcmp(name, "solid") == 0) *pattern = PATTERN_SOLID;
+  else if (strcmp(name, "blink") == 0) *pattern = PATTERN_BLINK;
+  else if (strcmp(name, "fade") == 0) *pattern = PATTERN_FADE;
+  else return false;
+  return true;
+}
+
+bool validRpm(long rpm) {
+  return rpm >= 0 && rpm <= MAX_RPM;
+}
+
+void handleEffect(JsonDocument& doc) {
+  Effect e;
+  memset(&e, 0, sizeof(e));
+  long r0 = doc["rpm"][0] | -1L;
+  long r1 = doc["rpm"][1] | -1L;
+  long t0 = doc["interval"][0] | 0L;
+  long t1 = doc["interval"][1] | 0L;
+  if (!parseMask(doc["leds"], e.mask)) return replyError(F("bad leds"));
+  if (!validRpm(r0) || !validRpm(r1) || r0 > r1) return replyError(F("bad rpm"));
+  if (!parseColor(doc["color"][0], e.startColor) || !parseColor(doc["color"][1], e.endColor)) return replyError(F("bad color"));
+  if (!parsePattern(doc["pattern"], &e.pattern)) return replyError(F("bad pattern"));
+  if (t0 < 0 || t0 > 65535 || t1 < 0 || t1 > 65535) return replyError(F("bad interval"));
+  e.startRpm = r0;
+  e.endRpm = r1;
+  e.startInterval = t0;
+  e.endInterval = t1;
+  if (!effects.write(e)) return replyError(F("unexpected effect"));
+  replyOk();
+}
+
+void handleLine(char* text) {
+  JsonDocument doc;
+  DeserializationError err = deserializeJson(doc, text);
+  if (err) {
+    return replyError(F("invalid json"));
+  }
+  const char* cmd = doc["cmd"];
+  if (cmd == nullptr) {
+    return replyError(F("missing cmd"));
+  }
+
+  if (strcmp(cmd, "hello") == 0) {
+    replyHello();
+  } else if (strcmp(cmd, "begin") == 0) {
+    long leds = doc["leds"] | -1L;
+    long count = doc["effects"] | -1L;
+    if (leds < 0 || leds > MAX_LEDS) return replyError(F("too many leds"));
+    if (count < 0 || count > effects.maxEffects()) return replyError(F("too many effects"));
+    effects.begin(leds, count);
+    replyOk();
+  } else if (strcmp(cmd, "effect") == 0) {
+    handleEffect(doc);
+  } else if (strcmp(cmd, "end") == 0) {
+    if (!effects.end()) return replyError(F("program incomplete"));
+    replyOk();
+  } else if (strcmp(cmd, "rpm") == 0) {
+    long rpm = doc["rpm"] | -1L;
+    simulatedRpm = rpm > MAX_RPM ? MAX_RPM : rpm;
+    simulatedRpmAt = millis();
+    replyOk();
   } else {
-    if (discardingLine) {
-      // Continue discarding characters until newline
-      return false;
-    }
-    
-    // Add character to buffer if there's space
-    if (line != nullptr && inputIndex < lineSize - 1 && inputIndex < MAX_LINE_LENGTH) {
-      line[inputIndex++] = inChar;
-    } else {
-      // Buffer full, start discarding
-      inputIndex = 0;
-      discardingLine = true;
-      if (line != nullptr && lineSize > 0) {
-        line[0] = '\0';
+    replyError(F("unknown cmd"));
+  }
+}
+
+void readSerial() {
+  while (Serial.available()) {
+    char c = Serial.read();
+    lastSerialByteAt = millis();
+    if (c == '\n' || c == '\r') {
+      if (lineOverflow) {
+        replyError(F("line too long"));
+      } else if (lineLength > 0) {
+        line[lineLength] = '\0';
+        handleLine(line);
       }
+      lineLength = 0;
+      lineOverflow = false;
+    } else if (lineLength < LINE_SIZE - 1) {
+      line[lineLength++] = c;
+    } else {
+      lineOverflow = true;
     }
   }
-  
-  // No line ready yet
-  return false;
+}
+
+int currentRpm() {
+  if (simulatedRpm >= 0 && millis() - simulatedRpmAt < SIMULATED_RPM_TIMEOUT_MS) {
+    return simulatedRpm;
+  }
+  simulatedRpm = -1;
+  int rpm = canOk ? rpmReader.getCurrentRpm() : 0;
+  return rpm < 0 ? 0 : rpm;
 }
 
 void setup() {
-  Serial.begin(9600);
-  while (!Serial) {}
-  //rpmReader.init();
+  Serial.begin(BAUD_RATE);
+  canOk = rpmReader.init();
   strip.begin();
-  strip.show(); // Initialize all pixels to 'off'
-
-    // Read images from EEPROM at startup
-    display.readImagesFromEEPROM();
-  
-    // Process initial RPM (0) to display the pattern
-    display.processRPM(0);
-    Serial.println("READY");
-  
-}
-
-unsigned long last = millis();
-char line[MAX_LINE_LENGTH + 1];
-  
-void loop() {
-  /*rpmReader.loop();
-  if (millis() - last > 10) {
-    last = millis();
-    int currentRpm = rpmReader.getCurrentRpm();
-    Serial.println(currentRpm);
-  }*/
-  
-  
-  // Handle blinking timing
-  unsigned long currentTime = millis();
-
-  // Display the current ColorResult on the LEDs with blinking
-  const ColorResult& colorResult = display.getColorResult();
-  for (int i = 0; i < NUM_LEDS; i++) {
-    uint8_t blinkRate = colorResult.blinkRate[i];
-    if (blinkRate == 0) {
-      // No blinking - always show the color
-      strip.setPixelColor(i, colorResult.red[i], colorResult.green[i], colorResult.blue[i]);
-    } else if (blinkRate == 1) {
-      Color blinkColor = display.calculateBlink(colorResult, i, currentTime);
-      strip.setPixelColor(i, blinkColor.red, blinkColor.green, blinkColor.blue);
-    } else if (blinkRate == 2) {
-      Color pulseColor = display.calculatePulse(colorResult, i, currentTime);
-      strip.setPixelColor(i, pulseColor.red, pulseColor.green, pulseColor.blue);
-    }
-  }
-  /*for (int i = 0; i < NUM_LEDS; i++) {
-        strip.setPixelColor(i, random(255), random(255), random(255));
-  }*/
+  effects.load();
+  strip.clear();
   strip.show();
+  Serial.println(F("{\"ready\":true}"));
+}
 
-  if (readSerialLine(line, sizeof(line))) {
-    // Check for rpm command
-    if (strncmp(line, "rpm=", 4) == 0) {
-      const char* equalsPos = strchr(line, '=');
-      if (equalsPos != nullptr) {
-        // Parse the integer value (can be multi-digit, 0-MAX_RPM)
-        int rpm = atoi(equalsPos + 1);
-        // Validate range
-        if (rpm >= 0 && rpm <= MAX_RPM) {
-          display.processRPM(rpm);
-          Serial.println("OK");
-        } else {
-          Serial.print(ERROR_PREFIX);
-          Serial.print("RPM out of range: ");
-          Serial.print(rpm);
-          Serial.print(" (valid range: 0-");
-          Serial.print(MAX_RPM);
-          Serial.println(")");
-        }
-      } else {
-        Serial.print(ERROR_PREFIX);
-        Serial.println("Invalid RPM command format");
-      }
+void loop() {
+  readSerial();
+  if (canOk) {
+    rpmReader.loop();
+  }
+
+  unsigned long now = millis();
+  if (now - lastFrameAt >= FRAME_MS) {
+    lastFrameAt = now;
+    if (effects.render(currentRpm(), now)) {
+      showPending = true;
     }
-    // Check for BEGIN command (case-insensitive)
-    else if (strcasecmp(line, "BEGIN") == 0) {
-      display.clearImages();
-      readingImages = true;
-      Serial.println("OK");
-    }
-    // Check for END command (case-insensitive)
-    else if (strcasecmp(line, "END") == 0) {
-      if (readingImages) {
-        int imagesWritten = display.writeImagesToEEPROM();
-        readingImages = false;
-        Serial.println("OK");
-        //Serial.print(" wrote ");
-        //Serial.print(imagesWritten);
-        //Serial.println(" rows");
-      }
-    }
-    // Check for LIST command (case-insensitive)
-    else if (strcasecmp(line, "LIST") == 0) {
-      Serial.println("BEGIN");
-      display.printAllImages();
-      Serial.println("END");
-      Serial.println("OK");
-    }
-    // Check if line contains HELLO (case-insensitive)
-    else if (strcasestr(line, "HELLO") != nullptr) {
-      Serial.println("OK");
-    }
-    // If in reading mode, parse and add image
-    else if (readingImages) {
-      if (display.addImageFromString(line)) {
-        Serial.println("OK");
-      }
-    }
-    // Unknown command
-    else {
-      Serial.print(ERROR_PREFIX);
-      Serial.print("Unknown command: ");
-      Serial.println(line);
+    bool serialBusy = now - lastSerialByteAt < SERIAL_QUIET_MS;
+    if (showPending && !serialBusy && !effects.isProgramming()) {
+      strip.show();
+      showPending = false;
     }
   }
 }
-

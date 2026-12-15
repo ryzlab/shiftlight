@@ -12,11 +12,13 @@ class RPMReader {
     static volatile bool canMsgReceived;
     long pollInterval;
     unsigned long lastRequest;
+    unsigned long lastResponse;
+    static const unsigned long RESPONSE_TIMEOUT_MS = 1000;
 
   public:
     // Creates an instance of RPMReader
     RPMReader(byte csPin, byte intPin);
-    // Call this once to initialize
+    // Call this once to initialize. Returns false if the CAN controller did not start.
     bool init();
     // Call this as often as needed to get the current RPM
     int getCurrentRpm();

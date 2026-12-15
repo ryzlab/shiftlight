@@ -4,7 +4,7 @@ Description can be found here https://en.wikipedia.org/wiki/Shift_light
 The shift light consists of a number of leds (APA-106 F5) and an 
 arduino controlling the leds.
 
-Two applications should be made, a desktop application to design the light patterns
+Two applications should be made, a desktop application in Java Swing compiled with Gradle to design the light patterns
 and an arduino application that is programmed from the desktop application with the
 configured patterns.
 

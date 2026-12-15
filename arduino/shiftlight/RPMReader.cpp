@@ -5,22 +5,22 @@ volatile bool RPMReader::canMsgReceived = false;
 RPMReader::RPMReader(byte csPin, byte intPin) : CAN(csPin), intPin(intPin) {
   currentRpm = -1;
   pollInterval = 100;
-  lastRequest = 0; 
+  lastRequest = 0;
+  lastResponse = 0;
 }
 
 bool RPMReader::init() {
   if (CAN.begin(MCP_STDEXT, CAN_500KBPS, MCP_8MHZ) == CAN_OK) {
-    Serial.println("CAN init OK");
     CAN.setMode(MCP_NORMAL);
     delay(100);
 
     // Attach INT pin
     pinMode(intPin, INPUT);
     attachInterrupt(digitalPinToInterrupt(intPin), RPMReader::MCP_ISR, FALLING);
-  } else {
-    Serial.println("CAN init FAIL");
-    while (1);
+    return true;
   }
+  // Keep running without CAN so the LEDs can still be programmed and simulated.
+  return false;
 }
 
 void RPMReader::requestRPM() {
@@ -40,6 +40,11 @@ void RPMReader::loop() {
     lastRequest = millis();
   }
 
+  // No answer from the ECU for a while (engine/ignition off): report 0 RPM
+  if (currentRpm > 0 && millis() - lastResponse > RESPONSE_TIMEOUT_MS) {
+    currentRpm = 0;
+  }
+
   // Handle incoming CAN frames
   if (canMsgReceived) {
     canMsgReceived = false;
@@ -56,6 +61,7 @@ void RPMReader::loop() {
           if (len >= 5 && buf[1] == 0x41 && buf[2] == 0x0C) {
             int rpm = ((buf[3] * 256) + buf[4]) / 4;
             currentRpm = rpm;
+            lastResponse = millis();
           }
         }
 
@@ -65,7 +71,7 @@ void RPMReader::loop() {
 }
 
 // Interrupt service routine
-static void RPMReader::MCP_ISR() {
+void RPMReader::MCP_ISR() {
   canMsgReceived = true;
 }
 

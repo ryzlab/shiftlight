@@ -1,520 +1,400 @@
 package se.ryz.shiftlight;
 
-import javax.swing.*;
-import java.awt.*;
-import java.awt.event.ActionEvent;
-import java.awt.event.ActionListener;
-import java.io.*;
-import java.nio.file.Files;
+import com.formdev.flatlaf.FlatDarkLaf;
+
+import javax.swing.BorderFactory;
+import javax.swing.JButton;
+import javax.swing.JFileChooser;
+import javax.swing.JFrame;
+import javax.swing.JLabel;
+import javax.swing.JMenu;
+import javax.swing.JMenuBar;
+import javax.swing.JMenuItem;
+import javax.swing.JOptionPane;
+import javax.swing.JPanel;
+import javax.swing.JScrollPane;
+import javax.swing.JSplitPane;
+import javax.swing.JToolBar;
+import javax.swing.KeyStroke;
+import javax.swing.SwingUtilities;
+import javax.swing.Timer;
+import javax.swing.WindowConstants;
+import javax.swing.filechooser.FileNameExtensionFilter;
+import java.awt.BorderLayout;
+import java.awt.Dimension;
+import java.awt.FlowLayout;
+import java.awt.Toolkit;
+import java.awt.event.KeyEvent;
+import java.awt.event.WindowAdapter;
+import java.awt.event.WindowEvent;
+import java.io.File;
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
-import com.fazecast.jSerialComm.SerialPort;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
 
-public class Shiftlight {
-    private static Animation animation;
-    private static AnimationPanel animationPanel;
-    private static JButton saveButton;
-    private static SerialPortComboBox serialPortComboBox;
-    private static JTextField statusTextField;
+/** Desktop application for designing shift light effects and programming the Arduino. */
+public class Shiftlight extends JFrame {
+    private final AppModel model = new AppModel();
+    private final SerialPortComboBox portBox = new SerialPortComboBox();
+    private final JButton programButton = new JButton("Program");
+    private final JLabel status = new JLabel(" ");
+    private final SimulatorPanel simulator = new SimulatorPanel(model);
+
+    /** All serial communication runs on this thread, one operation at a time. */
+    private final ExecutorService serialThread = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "serial");
+        t.setDaemon(true);
+        return t;
+    });
+    private ArduinoLink link;  // only used on serialThread
+    private final AtomicBoolean rpmSendQueued = new AtomicBoolean();
+
+    public Shiftlight() {
+        super("Shift light");
+        setDefaultCloseOperation(WindowConstants.DO_NOTHING_ON_CLOSE);
+        addWindowListener(new WindowAdapter() {
+            @Override
+            public void windowClosing(WindowEvent e) {
+                exit();
+            }
+        });
+
+        setJMenuBar(createMenuBar());
+        add(createToolBar(), BorderLayout.NORTH);
+
+        LedLayoutCanvas canvas = new LedLayoutCanvas(model);
+        JPanel layoutPanel = new JPanel(new BorderLayout());
+        layoutPanel.setBorder(BorderFactory.createTitledBorder("LED layout – numbers are the order in the strip"));
+        JPanel layoutTools = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 0));
+        JButton addLed = new JButton("Add LED");
+        addLed.addActionListener(e -> canvas.addLedAfterLast());
+        JButton all = new JButton("Select all");
+        all.addActionListener(e -> {
+            List<Integer> leds = new ArrayList<>();
+            for (int i = 0; i < model.project().leds.size(); i++) {
+                leds.add(i);
+            }
+            model.setSelectedLeds(leds);
+        });
+        JButton none = new JButton("Select none");
+        none.addActionListener(e -> model.setSelectedLeds(List.of()));
+        JLabel hint = new JLabel("Click: toggle · Drag: move · Double-click: add · Right-click: renumber/delete");
+        hint.setFont(hint.getFont().deriveFont(11f));
+        layoutTools.add(addLed);
+        layoutTools.add(all);
+        layoutTools.add(none);
+        layoutTools.add(hint);
+        layoutPanel.add(layoutTools, BorderLayout.NORTH);
+        JScrollPane canvasScroll = new JScrollPane(canvas);
+        canvasScroll.setPreferredSize(new Dimension(620, 200));
+        layoutPanel.add(canvasScroll, BorderLayout.CENTER);
+        layoutPanel.add(new EffectEditorPanel(model), BorderLayout.SOUTH);
+
+        JSplitPane top = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, layoutPanel, simulator);
+        top.setResizeWeight(0.55);
+        JSplitPane main = new JSplitPane(JSplitPane.VERTICAL_SPLIT, top, new TimelinePanel(model));
+        main.setResizeWeight(0.45);
+        add(main, BorderLayout.CENTER);
+
+        JPanel statusBar = new JPanel(new BorderLayout());
+        statusBar.setBorder(BorderFactory.createEmptyBorder(2, 8, 2, 8));
+        statusBar.add(status, BorderLayout.CENTER);
+        add(statusBar, BorderLayout.SOUTH);
+
+        model.addListener(new AppModel.Listener() {
+            @Override
+            public void projectChanged(boolean structural) {
+                updateTitle();
+            }
+
+            @Override
+            public void rpmChanged() {
+                if (simulator.liveCheckBox().isSelected()) {
+                    queueRpmSend();
+                }
+            }
+        });
+        simulator.liveCheckBox().addActionListener(e -> {
+            if (simulator.liveCheckBox().isSelected()) {
+                queueRpmSend();
+            } else {
+                stopLive();
+            }
+        });
+        // The Arduino falls back to the CAN reading after 2 s without a simulated RPM.
+        new Timer(1000, e -> {
+            if (simulator.liveCheckBox().isSelected()) {
+                queueRpmSend();
+            }
+        }).start();
+        portBox.addActionListener(e -> serialThread.submit(this::closeLink));
+
+        updateTitle();
+        setSize(1400, 950);
+        setLocationRelativeTo(null);
+    }
+
+    private JMenuBar createMenuBar() {
+        int mask = Toolkit.getDefaultToolkit().getMenuShortcutKeyMaskEx();
+        JMenuBar bar = new JMenuBar();
+        JMenu file = new JMenu("File");
+        file.add(item("New", KeyStroke.getKeyStroke(KeyEvent.VK_N, mask), this::newProject));
+        file.add(item("Open…", KeyStroke.getKeyStroke(KeyEvent.VK_O, mask), this::open));
+        file.add(item("Save", KeyStroke.getKeyStroke(KeyEvent.VK_S, mask), this::save));
+        file.add(item("Save As…", KeyStroke.getKeyStroke(KeyEvent.VK_S, mask | KeyEvent.SHIFT_DOWN_MASK), this::saveAs));
+        file.addSeparator();
+        file.add(item("Exit", KeyStroke.getKeyStroke(KeyEvent.VK_Q, mask), this::exit));
+        bar.add(file);
+        JMenu arduino = new JMenu("Arduino");
+        arduino.add(item("Program", null, this::program));
+        arduino.add(item("Show device info", null, this::showDeviceInfo));
+        bar.add(arduino);
+        return bar;
+    }
+
+    private static JMenuItem item(String text, KeyStroke key, Runnable action) {
+        JMenuItem item = new JMenuItem(text);
+        if (key != null) {
+            item.setAccelerator(key);
+        }
+        item.addActionListener(e -> action.run());
+        return item;
+    }
+
+    private JToolBar createToolBar() {
+        JToolBar bar = new JToolBar();
+        bar.setFloatable(false);
+        bar.add(new JLabel(" Serial port: "));
+        bar.add(portBox);
+        portBox.setMaximumSize(portBox.getPreferredSize());
+        bar.addSeparator();
+        programButton.setToolTipText("Send all effects to the Arduino and store them in its memory");
+        programButton.addActionListener(e -> program());
+        bar.add(programButton);
+        return bar;
+    }
+
+    // ---- Files ----
+
+    private void updateTitle() {
+        File f = model.file();
+        setTitle("Shift light – " + (f == null ? "untitled" : f.getName()) + (model.isDirty() ? " *" : ""));
+    }
+
+    private boolean confirmDiscard() {
+        if (!model.isDirty()) {
+            return true;
+        }
+        int answer = JOptionPane.showConfirmDialog(this, "Save changes first?", "Unsaved changes",
+                JOptionPane.YES_NO_CANCEL_OPTION);
+        if (answer == JOptionPane.YES_OPTION) {
+            return save();
+        }
+        return answer == JOptionPane.NO_OPTION;
+    }
+
+    private void newProject() {
+        if (confirmDiscard()) {
+            model.setProject(Project.createDefault(), null);
+            updateTitle();
+        }
+    }
+
+    private JFileChooser chooser() {
+        JFileChooser chooser = new JFileChooser(model.file() != null ? model.file().getParentFile() : null);
+        chooser.setFileFilter(new FileNameExtensionFilter("Shift light effects (*.json)", "json"));
+        return chooser;
+    }
+
+    private void open() {
+        if (!confirmDiscard()) {
+            return;
+        }
+        JFileChooser chooser = chooser();
+        if (chooser.showOpenDialog(this) != JFileChooser.APPROVE_OPTION) {
+            return;
+        }
+        File f = chooser.getSelectedFile();
+        try {
+            model.setProject(ProjectIO.load(f.toPath()), f);
+            updateTitle();
+            status.setText("Opened " + f.getName());
+        } catch (IOException e) {
+            JOptionPane.showMessageDialog(this, "Could not open " + f.getName() + ":\n" + e.getMessage(),
+                    "Open", JOptionPane.ERROR_MESSAGE);
+        }
+    }
+
+    private boolean save() {
+        if (model.file() == null) {
+            return saveAs();
+        }
+        try {
+            ProjectIO.save(model.project(), model.file().toPath());
+            model.setDirty(false);
+            status.setText("Saved " + model.file().getName());
+            return true;
+        } catch (IOException e) {
+            JOptionPane.showMessageDialog(this, "Could not save:\n" + e.getMessage(), "Save", JOptionPane.ERROR_MESSAGE);
+            return false;
+        }
+    }
+
+    private boolean saveAs() {
+        JFileChooser chooser = chooser();
+        if (chooser.showSaveDialog(this) != JFileChooser.APPROVE_OPTION) {
+            return false;
+        }
+        File f = chooser.getSelectedFile();
+        if (!f.getName().toLowerCase().endsWith(".json")) {
+            f = new File(f.getParentFile(), f.getName() + ".json");
+        }
+        if (f.exists() && JOptionPane.showConfirmDialog(this, f.getName() + " exists. Replace it?", "Save As",
+                JOptionPane.OK_CANCEL_OPTION) != JOptionPane.OK_OPTION) {
+            return false;
+        }
+        model.setFile(f);
+        return save();
+    }
+
+    private void exit() {
+        if (!confirmDiscard()) {
+            return;
+        }
+        try {
+            serialThread.submit(() -> {
+                if (link != null && simulator.liveCheckBox().isSelected()) {
+                    try {
+                        link.sendRpm(-1);
+                    } catch (IOException ignored) {
+                        // closing anyway
+                    }
+                }
+                closeLink();
+            }).get(2, java.util.concurrent.TimeUnit.SECONDS);
+        } catch (Exception ignored) {
+            // closing anyway
+        }
+        dispose();
+        System.exit(0);
+    }
+
+    // ---- Arduino ----
+
+    /** Opens (or reuses) the connection to the selected port. Call on serialThread only. */
+    private ArduinoLink link(String path) throws IOException {
+        if (path == null) {
+            throw new IOException("No serial port selected. Connect the Arduino and pick its port.");
+        }
+        if (link != null && link.portPath().equals(path)) {
+            return link;
+        }
+        closeLink();
+        setStatus("Connecting to " + path + "…");
+        link = ArduinoLink.open(path);
+        return link;
+    }
+
+    private void closeLink() {
+        if (link != null) {
+            link.close();
+            link = null;
+        }
+    }
+
+    private void setStatus(String text) {
+        SwingUtilities.invokeLater(() -> status.setText(text));
+    }
+
+    private void program() {
+        String path = portBox.getSelectedPortPath();
+        // Work on a copy so edits during the transfer don't interfere.
+        Project snapshot = ProjectIO.fromJson(ProjectIO.toJson(model.project()));
+        programButton.setEnabled(false);
+        serialThread.submit(() -> {
+            try {
+                ArduinoLink l = link(path);
+                l.program(snapshot, this::setStatus);
+                String done = "Programmed " + snapshot.effects.size() + " effects for " + snapshot.leds.size() + " LEDs.";
+                setStatus(done);
+                SwingUtilities.invokeLater(() -> JOptionPane.showMessageDialog(this, done, "Program", JOptionPane.INFORMATION_MESSAGE));
+            } catch (IOException e) {
+                closeLink();
+                setStatus("Programming failed: " + e.getMessage());
+                SwingUtilities.invokeLater(() -> JOptionPane.showMessageDialog(this, "Programming failed:\n" + e.getMessage(),
+                        "Program", JOptionPane.ERROR_MESSAGE));
+            } finally {
+                SwingUtilities.invokeLater(() -> programButton.setEnabled(true));
+            }
+        });
+    }
+
+    private void showDeviceInfo() {
+        String path = portBox.getSelectedPortPath();
+        serialThread.submit(() -> {
+            try {
+                ArduinoLink l = link(path);
+                String info = l.send(ArduinoLink.command("hello"), 1000).toString();
+                setStatus("Connected to " + path);
+                SwingUtilities.invokeLater(() -> JOptionPane.showMessageDialog(this, info, "Device info", JOptionPane.INFORMATION_MESSAGE));
+            } catch (IOException e) {
+                closeLink();
+                setStatus(e.getMessage());
+                SwingUtilities.invokeLater(() -> JOptionPane.showMessageDialog(this, e.getMessage(), "Device info", JOptionPane.ERROR_MESSAGE));
+            }
+        });
+    }
+
+    /** Sends the latest simulator RPM; bursts of slider moves are coalesced into one send. */
+    private void queueRpmSend() {
+        String path = portBox.getSelectedPortPath();
+        if (!rpmSendQueued.compareAndSet(false, true)) {
+            return;
+        }
+        serialThread.submit(() -> {
+            rpmSendQueued.set(false);
+            try {
+                int rpm = readRpmOnEdt();
+                link(path).sendRpm(rpm);
+            } catch (IOException e) {
+                closeLink();
+                setStatus("Live preview stopped: " + e.getMessage());
+                SwingUtilities.invokeLater(() -> simulator.liveCheckBox().setSelected(false));
+            }
+        });
+    }
+
+    private int readRpmOnEdt() {
+        int[] rpm = new int[1];
+        try {
+            SwingUtilities.invokeAndWait(() -> rpm[0] = model.rpm());
+        } catch (Exception e) {
+            rpm[0] = model.rpm();
+        }
+        return rpm[0];
+    }
+
+    private void stopLive() {
+        serialThread.submit(() -> {
+            if (link != null) {
+                try {
+                    link.sendRpm(-1);
+                } catch (IOException e) {
+                    closeLink();
+                }
+            }
+        });
+    }
 
     public static void main(String[] args) {
-        // Initialize the animation model
-        animation = new Animation();
-        
-        // Create and show the GUI
+        System.setProperty("apple.laf.useScreenMenuBar", "true");
+        System.setProperty("apple.awt.application.name", "Shift light");
         SwingUtilities.invokeLater(() -> {
-            createAndShowGUI();
+            FlatDarkLaf.setup();
+            new Shiftlight().setVisible(true);
         });
-    }
-
-    private static void createAndShowGUI() {
-        JFrame frame = new JFrame("Shiftlight");
-        frame.setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
-        frame.setLayout(new BorderLayout());
-
-        // Create the animation panel
-        animationPanel = new AnimationPanel(animation);
-        frame.add(animationPanel, BorderLayout.CENTER);
-        
-        // Set up tooltip change callback
-        animationPanel.setOnTooltipChangedCallback(tooltipText -> {
-            if (statusTextField != null) {
-                statusTextField.setText(tooltipText != null ? tooltipText : "");
-            }
-        });
-
-        // Create button panel
-        JPanel buttonPanel = new JPanel(new FlowLayout(FlowLayout.RIGHT));
-        
-        // Add serial port combo box
-        JLabel serialPortLabel = new JLabel("Serial Port:");
-        serialPortComboBox = new SerialPortComboBox();
-        buttonPanel.add(serialPortLabel);
-        buttonPanel.add(serialPortComboBox);
-        
-        JButton loadButton = new JButton("Load");
-        loadButton.addActionListener(new ActionListener() {
-            @Override
-            public void actionPerformed(ActionEvent e) {
-                loadFromFile();
-            }
-        });
-        
-        saveButton = new JButton("Save");
-        saveButton.setToolTipText("All rows must have valid CSV before saving");
-        saveButton.addActionListener(new ActionListener() {
-            @Override
-            public void actionPerformed(ActionEvent e) {
-                saveToFile();
-            }
-        });
-        
-        // Listen to validity changes from animation panel
-        animationPanel.addPropertyChangeListener("allRowsValid", evt -> {
-            boolean allValid = (Boolean) evt.getNewValue();
-            saveButton.setEnabled(allValid);
-        });
-        
-        // Set initial state (after panel is fully initialized)
-        SwingUtilities.invokeLater(() -> {
-            saveButton.setEnabled(animationPanel.areAllRowsValid());
-        });
-        
-        JButton programButton = new JButton("Program");
-        programButton.addActionListener(new ActionListener() {
-            @Override
-            public void actionPerformed(ActionEvent e) {
-                programToShiftlight(frame);
-            }
-        });
-        
-        JButton testerButton = new JButton("Test");
-        TestDialog testerDialog = new TestDialog(frame, serialPortComboBox);
-        testerButton.addActionListener(new ActionListener() {
-            @Override
-            public void actionPerformed(ActionEvent e) {
-                testerDialog.setVisible(true);
-            }
-        });
-        
-        buttonPanel.add(loadButton);
-        buttonPanel.add(saveButton);
-        buttonPanel.add(programButton);
-        buttonPanel.add(testerButton);
-        
-        // Create status panel at the bottom
-        JPanel statusPanel = new JPanel(new BorderLayout(5, 5));
-        statusPanel.setBorder(BorderFactory.createEmptyBorder(5, 10, 5, 10));
-        JLabel statusLabel = new JLabel("Status:");
-        statusTextField = new JTextField();
-        statusTextField.setEditable(false);
-        statusTextField.setBackground(Color.WHITE);
-        statusTextField.setBorder(BorderFactory.createCompoundBorder(
-            BorderFactory.createLineBorder(Color.GRAY),
-            BorderFactory.createEmptyBorder(2, 5, 2, 5)
-        ));
-        statusPanel.add(statusLabel, BorderLayout.WEST);
-        statusPanel.add(statusTextField, BorderLayout.CENTER);
-        
-        // Create bottom panel with status and buttons
-        JPanel bottomPanel = new JPanel(new BorderLayout());
-        bottomPanel.add(statusPanel, BorderLayout.CENTER);
-        bottomPanel.add(buttonPanel, BorderLayout.SOUTH);
-        
-        frame.add(bottomPanel, BorderLayout.SOUTH);
-
-        // Set frame properties
-        frame.setSize(900, 700);
-        frame.setLocationRelativeTo(null);
-        frame.setVisible(true);
-    }
-
-    private static void saveToFile() {
-        JFileChooser fileChooser = new JFileChooser();
-        fileChooser.setDialogTitle("Save Animation");
-        fileChooser.setFileSelectionMode(JFileChooser.FILES_ONLY);
-        
-        int result = fileChooser.showSaveDialog(null);
-        if (result == JFileChooser.APPROVE_OPTION) {
-            File selectedFile = fileChooser.getSelectedFile();
-            handleSaveFile(selectedFile);
-        }
-    }
-
-    private static void handleSaveFile(File file) {
-        try {
-            // Get variables and CSV lines from animation panel
-            String variablesText = animationPanel.getVariablesText();
-            List<String> csvLines = animationPanel.getAllCsvLines();
-            
-            // Write to file
-            try (PrintWriter writer = new PrintWriter(new FileWriter(file))) {
-                // Write variables section
-                writer.println("# Variables");
-                if (variablesText != null && !variablesText.trim().isEmpty()) {
-                    writer.println(variablesText);
-                }
-                writer.println();
-                
-                // Write CSV lines section
-                writer.println("# Animation CSV Lines");
-                for (String csvLine : csvLines) {
-                    writer.println(csvLine);
-                }
-            }
-            
-            JOptionPane.showMessageDialog(null, "File saved successfully: " + file.getAbsolutePath());
-        } catch (IOException e) {
-            JOptionPane.showMessageDialog(null, "Error saving file: " + e.getMessage(), 
-                "Save Error", JOptionPane.ERROR_MESSAGE);
-            e.printStackTrace();
-        }
-    }
-
-    private static void loadFromFile() {
-        JFileChooser fileChooser = new JFileChooser();
-        fileChooser.setDialogTitle("Load Animation");
-        fileChooser.setFileSelectionMode(JFileChooser.FILES_ONLY);
-        
-        int result = fileChooser.showOpenDialog(null);
-        if (result == JFileChooser.APPROVE_OPTION) {
-            File selectedFile = fileChooser.getSelectedFile();
-            handleLoadFile(selectedFile);
-        }
-    }
-
-    private static void handleLoadFile(File file) {
-        try {
-            List<String> allLines = Files.readAllLines(file.toPath());
-            List<String> variables = new ArrayList<>();
-            List<String> csvLines = new ArrayList<>();
-            
-            boolean inVariablesSection = false;
-            boolean inCsvSection = false;
-            
-            for (String line : allLines) {
-                String trimmedLine = line.trim();
-                
-                // Handle section markers
-                if (trimmedLine.equals("# Variables")) {
-                    inVariablesSection = true;
-                    inCsvSection = false;
-                    continue;
-                } else if (trimmedLine.equals("# Animation CSV Lines")) {
-                    inVariablesSection = false;
-                    inCsvSection = true;
-                    continue;
-                }
-                
-                // Skip empty lines and comments
-                if (trimmedLine.isEmpty() || trimmedLine.startsWith("#")) {
-                    continue;
-                }
-                
-                // Add to appropriate section
-                if (inVariablesSection || (!inCsvSection && csvLines.isEmpty())) {
-                    // If we haven't seen the CSV section marker yet, assume it's a variable
-                    variables.add(trimmedLine);
-                } else if (inCsvSection || (!inVariablesSection && !variables.isEmpty())) {
-                    // If we've seen variables or the CSV marker, it's a CSV line
-                    csvLines.add(trimmedLine);
-                }
-            }
-            
-            // If no section markers were found, try to detect: variables are lines with "=", CSV lines are the rest
-            if (variables.isEmpty() && csvLines.isEmpty()) {
-                variables.clear();
-                csvLines.clear();
-                for (String line : allLines) {
-                    String trimmedLine = line.trim();
-                    if (trimmedLine.isEmpty() || trimmedLine.startsWith("#")) {
-                        continue;
-                    }
-                    if (trimmedLine.contains("=") && !trimmedLine.startsWith("[")) {
-                        variables.add(trimmedLine);
-                    } else if (trimmedLine.startsWith("[")) {
-                        csvLines.add(trimmedLine);
-                    }
-                }
-            }
-            
-            // Filter out any empty strings that might have been added
-            variables.removeIf(s -> s == null || s.trim().isEmpty());
-            csvLines.removeIf(s -> s == null || s.trim().isEmpty());
-            
-            // Load into animation panel (this will replace all current rows)
-            animationPanel.loadFromFile(variables, csvLines);
-            
-            JOptionPane.showMessageDialog(null, "File loaded successfully: " + file.getAbsolutePath());
-        } catch (IOException e) {
-            JOptionPane.showMessageDialog(null, "Error loading file: " + e.getMessage(), 
-                "Load Error", JOptionPane.ERROR_MESSAGE);
-            e.printStackTrace();
-        }
-    }
-
-    private static void programToShiftlight(JFrame parentFrame) {
-        String selectedPort = serialPortComboBox.getSelectedPortName();
-        if (selectedPort == null || selectedPort.isEmpty()) {
-            JOptionPane.showMessageDialog(parentFrame, 
-                "Please select a serial port", 
-                "No Port Selected", 
-                JOptionPane.WARNING_MESSAGE);
-            return;
-        }
-
-        System.out.println("Selected Serial Port: " + selectedPort);
-        
-        SerialPort port = SerialPort.getCommPort(selectedPort);
-        if (port == null) {
-            JOptionPane.showMessageDialog(parentFrame, 
-                "Serial port not found: " + selectedPort, 
-                "Port Error", 
-                JOptionPane.ERROR_MESSAGE);
-            return;
-        }
-
-        try {
-            // Open port and wait for READY
-            port = openPortAndWaitForReady(port, parentFrame);
-            if (port == null) {
-                // Error already shown in openPortAndWaitForReady
-                return;
-            }
-            
-            // Get program output
-            String programOutput = animationPanel.generateProgramOutput();
-            System.out.println(programOutput);
-
-            // Send HELLO and wait for OK
-            System.out.println("Sending HELLO...");
-            port.getOutputStream().write("HELLO\n".getBytes());
-            port.getOutputStream().flush();
-
-            // Read lines until "OK" appears, ignoring lines starting with "#"
-            String response = readUntilOK(port, 2000); // 2 second timeout
-            if (response == null || !response.trim().equals("OK")) {
-                port.closePort();
-                String errorMsg = response == null ? "(no response)" : response;
-                JOptionPane.showMessageDialog(parentFrame, 
-                    "No shiftlight connected to port " + selectedPort + ".\n" +
-                    "Expected 'OK' but received: " + errorMsg, 
-                    "Connection Failed", 
-                    JOptionPane.ERROR_MESSAGE);
-                return;
-            }
-
-            System.out.println("Received OK, shiftlight connected");
-
-            // Send program output line by line
-            String[] lines = programOutput.split("\n");
-            for (String line : lines) {
-                if (line.trim().isEmpty()) {
-                    continue; // Skip empty lines
-                }
-                
-                System.out.println("Sending: " + line);
-                port.getOutputStream().write((line + "\n").getBytes());
-                port.getOutputStream().flush();
-
-                // Wait for OK response
-                response = readResponse(port, 2000); // 2 second timeout
-                if (!response.trim().equals("OK")) {
-                    port.closePort();
-                    JOptionPane.showMessageDialog(parentFrame, 
-                        "Programming failed: No response from shiftlight.\n" +
-                        "Last line sent: " + line + "\n" +
-                        "Expected 'OK' but received: " + (response.isEmpty() ? "(no response)" : response), 
-                        "Programming Failed", 
-                        JOptionPane.ERROR_MESSAGE);
-                    return;
-                }
-                System.out.println("Received OK for line: " + line);
-            }
-
-            port.closePort();
-            JOptionPane.showMessageDialog(parentFrame, 
-                "Programming completed successfully!", 
-                "Success", 
-                JOptionPane.INFORMATION_MESSAGE);
-
-        } catch (Exception e) {
-            if (port.isOpen()) {
-                port.closePort();
-            }
-            JOptionPane.showMessageDialog(parentFrame, 
-                "Error during programming: " + e.getMessage(), 
-                "Error", 
-                JOptionPane.ERROR_MESSAGE);
-            e.printStackTrace();
-        }
-    }
-
-    private static String readResponse(SerialPort port, int timeoutMs) {
-        StringBuilder response = new StringBuilder();
-        long startTime = System.currentTimeMillis();
-        
-        try {
-            while (System.currentTimeMillis() - startTime < timeoutMs) {
-                if (port.bytesAvailable() > 0) {
-                    byte[] buffer = new byte[port.bytesAvailable()];
-                    int bytesRead = port.readBytes(buffer, buffer.length);
-                    if (bytesRead > 0) {
-                        response.append(new String(buffer, 0, bytesRead));
-                        // Check if we have a complete line (ends with newline)
-                        if (response.toString().contains("\n")) {
-                            break;
-                        }
-                    }
-                }
-                Thread.sleep(10); // Small delay to avoid busy waiting
-            }
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-        }
-        
-        return response.toString();
-    }
-    
-    /**
-     * Opens the serial port and waits for "READY" message, ignoring comment lines starting with "#".
-     * Returns the port if "READY" is received within 2 seconds, or null if timeout/error occurs.
-     */
-    static SerialPort openPortAndWaitForReady(SerialPort port, JFrame parentFrame) {
-        // Set baud rate
-        port.setBaudRate(9600);
-        
-        // Open the port (this will cause Arduino to reset)
-        if (!port.openPort()) {
-            JOptionPane.showMessageDialog(parentFrame, 
-                "Failed to open serial port: " + port.getSystemPortName(), 
-                "Port Error", 
-                JOptionPane.ERROR_MESSAGE);
-            return null;
-        }
-        
-        // Give the port time to initialize after reset
-        try {
-            Thread.sleep(100);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            port.closePort();
-            return null;
-        }
-        
-        // Read lines until "READY" appears, ignoring lines starting with "#"
-        String result = readUntilReady(port, 2000); // 2 second timeout
-        if (result == null || !result.equals("READY")) {
-            port.closePort();
-            String errorMsg = result == null ? "(no response)" : result;
-            JOptionPane.showMessageDialog(parentFrame, 
-                "Device did not become ready on port " + port.getSystemPortName() + ".\n" +
-                "Expected 'READY' but received: " + errorMsg, 
-                "Connection Failed", 
-                JOptionPane.ERROR_MESSAGE);
-            return null;
-        }
-        
-        System.out.println("Device is READY");
-        return port;
-    }
-    
-    /**
-     * Reads lines from the serial port until "READY" appears, ignoring lines starting with "#".
-     * Returns "READY" if found, or null if timeout occurs without finding "READY".
-     */
-    private static String readUntilReady(SerialPort port, int timeoutMs) {
-        StringBuilder allLines = new StringBuilder();
-        long startTime = System.currentTimeMillis();
-        String currentLine = "";
-        
-        try {
-            while (System.currentTimeMillis() - startTime < timeoutMs) {
-                if (port.bytesAvailable() > 0) {
-                    byte[] buffer = new byte[port.bytesAvailable()];
-                    int bytesRead = port.readBytes(buffer, buffer.length);
-                    if (bytesRead > 0) {
-                        String newData = new String(buffer, 0, bytesRead);
-                        currentLine += newData;
-                        
-                        // Process complete lines
-                        while (currentLine.contains("\n")) {
-                            int newlineIndex = currentLine.indexOf("\n");
-                            String line = currentLine.substring(0, newlineIndex).trim();
-                            currentLine = currentLine.substring(newlineIndex + 1);
-                            
-                            // Ignore empty lines and lines starting with "#"
-                            if (!line.isEmpty() && !line.startsWith("#")) {
-                                // Check if this line is "READY"
-                                if (line.equals("READY")) {
-                                    return "READY";
-                                }
-                                // Store non-comment lines for error reporting
-                                if (allLines.length() > 0) {
-                                    allLines.append("\n");
-                                }
-                                allLines.append(line);
-                            }
-                        }
-                    }
-                }
-                Thread.sleep(10); // Small delay to avoid busy waiting
-            }
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-        }
-        
-        // Timeout occurred, return what we received (or null if nothing)
-        return allLines.length() > 0 ? allLines.toString() : null;
-    }
-    
-    /**
-     * Reads lines from the serial port until "OK" appears, ignoring lines starting with "#".
-     * Returns "OK" if found, or null if timeout occurs without finding "OK".
-     */
-    private static String readUntilOK(SerialPort port, int timeoutMs) {
-        StringBuilder allLines = new StringBuilder();
-        long startTime = System.currentTimeMillis();
-        String currentLine = "";
-        
-        try {
-            while (System.currentTimeMillis() - startTime < timeoutMs) {
-                if (port.bytesAvailable() > 0) {
-                    byte[] buffer = new byte[port.bytesAvailable()];
-                    int bytesRead = port.readBytes(buffer, buffer.length);
-                    if (bytesRead > 0) {
-                        String newData = new String(buffer, 0, bytesRead);
-                        currentLine += newData;
-                        
-                        // Process complete lines
-                        while (currentLine.contains("\n")) {
-                            int newlineIndex = currentLine.indexOf("\n");
-                            String line = currentLine.substring(0, newlineIndex).trim();
-                            currentLine = currentLine.substring(newlineIndex + 1);
-                            
-                            // Ignore empty lines and lines starting with "#"
-                            if (!line.isEmpty() && !line.startsWith("#")) {
-                                // Check if this line is "OK"
-                                if (line.equals("OK")) {
-                                    return "OK";
-                                }
-                                // Store non-comment lines for error reporting
-                                if (allLines.length() > 0) {
-                                    allLines.append("\n");
-                                }
-                                allLines.append(line);
-                            }
-                        }
-                    }
-                }
-                Thread.sleep(10); // Small delay to avoid busy waiting
-            }
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-        }
-        
-        // Timeout occurred, return what we received (or null if nothing)
-        return allLines.length() > 0 ? allLines.toString() : null;
     }
 }
-
