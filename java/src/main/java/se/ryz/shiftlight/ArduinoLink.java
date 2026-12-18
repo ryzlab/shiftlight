@@ -9,6 +9,7 @@ import java.io.Closeable;
 import java.io.IOException;
 import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 import java.util.function.Consumer;
 
 /**
@@ -18,19 +19,22 @@ import java.util.function.Consumer;
  *
  * <pre>
  * {"cmd":"hello"}                                   -> {"ok":true,"fw":"shiftlight","maxLeds":64,"maxEffects":44,...}
- * {"cmd":"begin","leds":13,"effects":2}            -> {"ok":true}
+ * {"cmd":"begin","leds":13,"effects":2,"welcome":3,"welcomeMs":3000} -> {"ok":true}
  * {"cmd":"effect","leds":"0B","rpm":[1000,2000],"color":["0000FF","FF0000"],
  *  "pattern":"blink","interval":[1000,100]}        -> {"ok":true}   (once per effect, in order)
  * {"cmd":"end"}                                     -> {"ok":true}   (program stored in EEPROM)
  * {"cmd":"rpm","rpm":4500}                          -> {"ok":true}   (simulated RPM for 2 s, -1 = stop)
+ * {"cmd":"time","ms":1200}                          -> {"ok":true}   (show the welcome pattern at 1.2 s for 2 s)
+ * {"cmd":"play"}                                    -> {"ok":true}   (play the welcome pattern now)
  * </pre>
- * "leds" in an effect is a hex bit mask: bit n is LED n+1.
+ * "leds" in an effect is a hex bit mask: bit n is LED n+1. The shift light effects are sent first,
+ * then the welcome effects, whose "rpm" pair holds start and end time in ms.
  */
 public class ArduinoLink implements Closeable {
     public static final int BAUD_RATE = 115200;
     /** Limits of the firmware (MAX_LEDS / MAX_EFFECTS in Effects.h). */
     public static final int MAX_LEDS = 64;
-    public static final int MAX_EFFECTS = 48;
+    public static final int MAX_EFFECTS = 48;   // shift light and welcome effects together
 
     private final SerialPort port;
     private final StringBuilder buffer = new StringBuilder();
@@ -138,16 +142,21 @@ public class ArduinoLink implements Closeable {
         if (project.leds.size() > maxLeds) {
             throw new IOException("Too many LEDs: " + project.leds.size() + " (the Arduino supports " + maxLeds + ")");
         }
-        if (project.effects.size() > maxEffects) {
-            throw new IOException("Too many effects: " + project.effects.size() + " (the Arduino can store " + maxEffects + ")");
+        int total = project.effects.size() + project.welcomeEffects.size();
+        if (total > maxEffects) {
+            throw new IOException("Too many effects: " + total + " shift light and welcome effects together"
+                    + " (the Arduino can store " + maxEffects + ")");
         }
         JsonObject begin = command("begin");
         begin.addProperty("leds", project.leds.size());
         begin.addProperty("effects", project.effects.size());
+        begin.addProperty("welcome", project.welcomeEffects.size());
+        begin.addProperty("welcomeMs", project.welcomeDurationMs);
         send(begin, 2000);
-        for (int i = 0; i < project.effects.size(); i++) {
-            progress.accept("Sending effect " + (i + 1) + " of " + project.effects.size() + "…");
-            send(effectCommand(project.effects.get(i)), 2000);
+        List<Effect> all = project.allEffects();
+        for (int i = 0; i < all.size(); i++) {
+            progress.accept("Sending effect " + (i + 1) + " of " + all.size() + "…");
+            send(effectCommand(all.get(i)), 2000);
         }
         send(command("end"), 3000);
     }
@@ -181,6 +190,18 @@ public class ArduinoLink implements Closeable {
         JsonObject o = command("rpm");
         o.addProperty("rpm", rpm);
         send(o, 1000);
+    }
+
+    /** Shows the welcome pattern at the given time on the Arduino, -1 returns to normal. */
+    public void sendWelcomeTime(int ms) throws IOException {
+        JsonObject o = command("time");
+        o.addProperty("ms", ms);
+        send(o, 1000);
+    }
+
+    /** Plays the stored welcome pattern, as at power on. */
+    public void playWelcome() throws IOException {
+        send(command("play"), 1000);
     }
 
     private void write(String s) throws IOException {

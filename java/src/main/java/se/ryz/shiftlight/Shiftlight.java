@@ -3,6 +3,7 @@ package se.ryz.shiftlight;
 import com.formdev.flatlaf.FlatDarkLaf;
 
 import javax.swing.BorderFactory;
+import javax.swing.ButtonGroup;
 import javax.swing.ImageIcon;
 import javax.swing.JButton;
 import javax.swing.JFileChooser;
@@ -14,7 +15,10 @@ import javax.swing.JMenuItem;
 import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
+import javax.swing.JSpinner;
 import javax.swing.JSplitPane;
+import javax.swing.JToggleButton;
+import javax.swing.SpinnerNumberModel;
 import javax.swing.JToolBar;
 import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
@@ -44,6 +48,11 @@ public class Shiftlight extends JFrame {
     private final AppModel model = new AppModel();
     private final SerialPortComboBox portBox = new SerialPortComboBox();
     private final JButton programButton = new JButton("Program");
+    private final JToggleButton shiftLightMode = new JToggleButton("Shift light");
+    private final JToggleButton welcomeMode = new JToggleButton("Welcome pattern");
+    private final JSpinner welcomeDuration = new JSpinner(
+            new SpinnerNumberModel(3.0, 0.0, Project.MAX_WELCOME_MS / 1000.0, 0.1));
+    private boolean updatingModeControls;
     private final JLabel status = new JLabel(" ");
     private final SimulatorPanel simulator = new SimulatorPanel(model);
 
@@ -115,10 +124,15 @@ public class Shiftlight extends JFrame {
             }
 
             @Override
-            public void rpmChanged() {
+            public void positionChanged() {
                 if (simulator.liveCheckBox().isSelected()) {
                     queueRpmSend();
                 }
+            }
+
+            @Override
+            public void axisChanged() {
+                updateModeControls();
             }
         });
         simulator.liveCheckBox().addActionListener(e -> {
@@ -128,7 +142,7 @@ public class Shiftlight extends JFrame {
                 stopLive();
             }
         });
-        // The Arduino falls back to the CAN reading after 2 s without a simulated RPM.
+        // The Arduino returns to normal operation after 2 s without a simulated position.
         new Timer(1000, e -> {
             if (simulator.liveCheckBox().isSelected()) {
                 queueRpmSend();
@@ -177,6 +191,7 @@ public class Shiftlight extends JFrame {
         bar.add(file);
         JMenu arduino = new JMenu("Arduino");
         arduino.add(item("Program", null, this::program));
+        arduino.add(item("Play welcome pattern", null, this::playWelcome));
         arduino.add(item("Show device info", null, this::showDeviceInfo));
         bar.add(arduino);
         return bar;
@@ -198,10 +213,43 @@ public class Shiftlight extends JFrame {
         bar.add(portBox);
         portBox.setMaximumSize(portBox.getPreferredSize());
         bar.addSeparator();
-        programButton.setToolTipText("Send all effects to the Arduino and store them in its memory");
+        programButton.setToolTipText("Send the shift light effects and the welcome pattern to the Arduino and store them in its memory");
         programButton.addActionListener(e -> program());
         bar.add(programButton);
+
+        bar.addSeparator();
+        bar.add(new JLabel(" Edit: "));
+        ButtonGroup modes = new ButtonGroup();
+        modes.add(shiftLightMode);
+        modes.add(welcomeMode);
+        shiftLightMode.setToolTipText("Effects shown while driving, by engine RPM");
+        welcomeMode.setToolTipText("Animation played once when the Arduino is powered on");
+        shiftLightMode.addActionListener(e -> model.setMode(AppModel.Mode.SHIFT_LIGHT));
+        welcomeMode.addActionListener(e -> model.setMode(AppModel.Mode.WELCOME));
+        bar.add(shiftLightMode);
+        bar.add(welcomeMode);
+        bar.add(new JLabel("  Duration (s): "));
+        welcomeDuration.setEditor(new JSpinner.NumberEditor(welcomeDuration, "0.0"));
+        welcomeDuration.setMaximumSize(new Dimension(70, 30));
+        welcomeDuration.setToolTipText("Length of the welcome pattern, 0–5 s. 0 = no welcome pattern.");
+        welcomeDuration.addChangeListener(e -> {
+            if (!updatingModeControls) {
+                model.setWelcomeDuration((int) Math.round(((Number) welcomeDuration.getValue()).doubleValue() * 1000));
+            }
+        });
+        bar.add(welcomeDuration);
+        updateModeControls();
         return bar;
+    }
+
+    /** Keeps the mode buttons and duration field in step with the model (e.g. after opening a file). */
+    private void updateModeControls() {
+        updatingModeControls = true;
+        shiftLightMode.setSelected(!model.isWelcome());
+        welcomeMode.setSelected(model.isWelcome());
+        welcomeDuration.setValue(model.project().welcomeDurationMs / 1000.0);
+        welcomeDuration.setEnabled(model.isWelcome());
+        updatingModeControls = false;
     }
 
     // ---- Files ----
@@ -345,7 +393,9 @@ public class Shiftlight extends JFrame {
             try {
                 ArduinoLink l = link(path);
                 l.program(snapshot, this::setStatus);
-                String done = "Programmed " + snapshot.effects.size() + " effects for " + snapshot.leds.size() + " LEDs.";
+                String done = "Programmed " + snapshot.effects.size() + " shift light effects and a "
+                        + AppModel.seconds(snapshot.welcomeDurationMs) + " s welcome pattern with "
+                        + snapshot.welcomeEffects.size() + " effects, for " + snapshot.leds.size() + " LEDs.";
                 setStatus(done);
                 SwingUtilities.invokeLater(() -> JOptionPane.showMessageDialog(this, done, "Program", JOptionPane.INFORMATION_MESSAGE));
             } catch (IOException e) {
@@ -375,7 +425,24 @@ public class Shiftlight extends JFrame {
         });
     }
 
-    /** Sends the latest simulator RPM; bursts of slider moves are coalesced into one send. */
+    private void playWelcome() {
+        String path = portBox.getSelectedPortPath();
+        serialThread.submit(() -> {
+            try {
+                link(path).playWelcome();
+                setStatus("Playing the welcome pattern stored on the Arduino");
+            } catch (IOException e) {
+                closeLink();
+                setStatus(e.getMessage());
+                SwingUtilities.invokeLater(() -> JOptionPane.showMessageDialog(this, e.getMessage(), "Play welcome pattern", JOptionPane.ERROR_MESSAGE));
+            }
+        });
+    }
+
+    /**
+     * Sends the latest simulator position (RPM, or welcome time); bursts of slider moves are
+     * coalesced into one send.
+     */
     private void queueRpmSend() {
         String path = portBox.getSelectedPortPath();
         if (!rpmSendQueued.compareAndSet(false, true)) {
@@ -384,8 +451,12 @@ public class Shiftlight extends JFrame {
         serialThread.submit(() -> {
             rpmSendQueued.set(false);
             try {
-                int rpm = readRpmOnEdt();
-                link(path).sendRpm(rpm);
+                int[] state = readPositionOnEdt();
+                if (state[1] == 1) {
+                    link(path).sendWelcomeTime(state[0]);
+                } else {
+                    link(path).sendRpm(state[0]);
+                }
             } catch (IOException e) {
                 closeLink();
                 setStatus("Live preview stopped: " + e.getMessage());
@@ -394,14 +465,19 @@ public class Shiftlight extends JFrame {
         });
     }
 
-    private int readRpmOnEdt() {
-        int[] rpm = new int[1];
+    /** {position, 1 if welcome mode}. */
+    private int[] readPositionOnEdt() {
+        int[] state = new int[2];
+        Runnable read = () -> {
+            state[0] = model.position();
+            state[1] = model.isWelcome() ? 1 : 0;
+        };
         try {
-            SwingUtilities.invokeAndWait(() -> rpm[0] = model.rpm());
+            SwingUtilities.invokeAndWait(read);
         } catch (Exception e) {
-            rpm[0] = model.rpm();
+            read.run();
         }
-        return rpm[0];
+        return state;
     }
 
     private void stopLive() {

@@ -44,11 +44,11 @@ class EffectTest {
     void unaffectedOutsideRange() {
         Project p = example();
         EffectEngine engine = new EffectEngine();
-        Color[] colors = engine.render(p, 999, 0);
+        Color[] colors = engine.render(p.effects, p.leds.size(), 999, 0);
         for (Color c : colors) {
             assertEquals(Color.BLACK, c);
         }
-        colors = engine.render(p, 2001, 0);
+        colors = engine.render(p.effects, p.leds.size(), 2001, 0);
         assertEquals(Color.BLACK, colors[0]);
     }
 
@@ -56,12 +56,12 @@ class EffectTest {
     void blinksWithInterpolatedInterval() {
         Project p = example();
         EffectEngine engine = new EffectEngine();
-        assertEquals(Color.BLUE, engine.render(p, 1000, 0)[0]);
-        assertEquals(Color.BLACK, engine.render(p, 1000, 0)[2]);  // LED 3 not selected
-        engine.render(p, 1000, 600);                               // 0.6 of a 1 s cycle
-        assertEquals(Color.BLACK, engine.render(p, 1000, 0)[0]);
-        engine.render(p, 1000, 401);                               // past a full cycle
-        assertEquals(Color.BLUE, engine.render(p, 1000, 0)[3]);
+        assertEquals(Color.BLUE, engine.render(p.effects, p.leds.size(), 1000, 0)[0]);
+        assertEquals(Color.BLACK, engine.render(p.effects, p.leds.size(), 1000, 0)[2]);  // LED 3 not selected
+        engine.render(p.effects, p.leds.size(), 1000, 600);                               // 0.6 of a 1 s cycle
+        assertEquals(Color.BLACK, engine.render(p.effects, p.leds.size(), 1000, 0)[0]);
+        engine.render(p.effects, p.leds.size(), 1000, 401);                               // past a full cycle
+        assertEquals(Color.BLUE, engine.render(p.effects, p.leds.size(), 1000, 0)[3]);
     }
 
     @Test
@@ -75,8 +75,8 @@ class EffectTest {
         solid.endColor = Color.GREEN;
         p.effects.add(0, solid);
         EffectEngine engine = new EffectEngine();
-        assertEquals(Color.GREEN, engine.render(p, 500, 0)[0]);
-        assertEquals(Color.BLUE, engine.render(p, 1000, 0)[0]);
+        assertEquals(Color.GREEN, engine.render(p.effects, p.leds.size(), 500, 0)[0]);
+        assertEquals(Color.BLUE, engine.render(p.effects, p.leds.size(), 1000, 0)[0]);
     }
 
     @Test
@@ -108,5 +108,55 @@ class EffectTest {
     void describesLeds() {
         assertEquals("1, 2, 4", Effect.describeLeds(new java.util.TreeSet<>(Set.of(0, 1, 3))));
         assertEquals("1–5, 7", Effect.describeLeds(new java.util.TreeSet<>(Set.of(0, 1, 2, 3, 4, 6))));
+    }
+
+    @Test
+    void welcomePatternRoundTripAndRenumbering() {
+        Project p = example();
+        Effect w = new Effect();
+        w.leds.addAll(Set.of(1, 2));
+        w.startRpm = 0;
+        w.endRpm = 1500;
+        p.welcomeEffects.add(w);
+        p.welcomeDurationMs = 2500;
+
+        JsonObject json = ProjectIO.toJson(p);
+        JsonObject welcome = json.getAsJsonObject("welcome");
+        assertEquals(2500, welcome.get("durationMs").getAsInt());
+        assertEquals(1500, welcome.getAsJsonArray("effects").get(0).getAsJsonObject().get("endMs").getAsInt());
+        assertEquals(json, ProjectIO.toJson(ProjectIO.fromJson(json)));
+
+        p.removeLed(0);
+        assertEquals(Set.of(0, 1), p.welcomeEffects.get(0).leds);
+    }
+
+    @Test
+    void filesWithoutWelcomePatternStillLoad() {
+        JsonObject json = ProjectIO.toJson(example());
+        json.remove("welcome");
+        Project p = ProjectIO.fromJson(json);
+        assertEquals(0, p.welcomeDurationMs);
+        assertEquals(0, p.welcomeEffects.size());
+        assertEquals(1, p.effects.size());
+    }
+
+    @Test
+    void shorterWelcomeDurationCutsEffects() {
+        AppModel model = new AppModel();
+        model.setMode(AppModel.Mode.WELCOME);
+        model.setWelcomeDuration(1500);
+        for (Effect e : model.project().welcomeEffects) {
+            assertEquals(true, e.endRpm <= 1500 && e.startRpm <= e.endRpm);
+        }
+        assertEquals(new java.text.DecimalFormat("0.0").format(1.5) + " s", model.format(1500));
+        assertEquals(1500, model.axisMax());
+    }
+
+    @Test
+    void welcomeEffectsRenderByTime() {
+        Project p = Project.createDefault();
+        EffectEngine engine = new EffectEngine();
+        assertEquals(Color.BLACK, engine.render(p.welcomeEffects, p.leds.size(), 0, 0)[0]);
+        assertEquals(new Color(0, 255, 0), engine.render(p.welcomeEffects, p.leds.size(), 1000, 0)[0]);
     }
 }

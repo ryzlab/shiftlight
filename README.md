@@ -42,7 +42,21 @@ it, regenerate the icon files from the `java/` directory with
 4. **Simulator** – drag the RPM slider (0–9999) or press **Sweep** to see the effects. With
    **Show on Arduino** the connected shift light follows the slider as well.
 5. **Program** – pick the serial port (a newly plugged in Arduino appears automatically) and press
-   **Program** to store the effects in the Arduino's EEPROM.
+   **Program** to store the effects and the welcome pattern in the Arduino's EEPROM.
+
+### Welcome pattern
+
+The welcome pattern is an animation that plays once when the Arduino is powered on, before the
+shift light starts. Switch between editing the shift light and the welcome pattern with
+**Shift light** / **Welcome pattern** in the toolbar. In welcome mode everything works as above,
+except that the axis is time instead of RPM:
+
+* **Duration (s)** in the toolbar sets the length, 0–5 s in steps of 0.1 s. 0 means no welcome
+  pattern. Making it shorter cuts effects that end later.
+* Start and end are times in seconds. Timeline bars snap to 0.1 s (hold Alt for 0.01 s).
+* In the simulator, **Play** plays the pattern once from the start. **Show on Arduino** shows the
+  slider position on the real LEDs.
+* **Arduino → Play welcome pattern** plays the stored pattern on the Arduino without restarting it.
 
 **File** menu: New, Open, Save and Save As. Files are JSON.
 
@@ -73,9 +87,20 @@ LED numbers are 1-based, as in the UI.
     { "leds": [1, 2, 4], "startRpm": 1000, "endRpm": 2000,
       "startColor": "#0000FF", "endColor": "#FF0000",
       "pattern": "blink", "startInterval": 1000, "endInterval": 100 }
-  ]
+  ],
+  "welcome": {
+    "durationMs": 3000,
+    "effects": [
+      { "leds": [1, 2, 3], "startMs": 0, "endMs": 1000,
+        "startColor": "#000000", "endColor": "#00FF00",
+        "pattern": "solid", "startInterval": 1000, "endInterval": 100 }
+    ]
+  }
 }
 ```
+
+Files saved before the welcome pattern existed have no `"welcome"` object; they load with no
+welcome pattern.
 
 ## Arduino firmware
 
@@ -86,8 +111,12 @@ Pins: LED data on D4, MCP2515 CS on D10 and INT on D2 (see the top of `shiftligh
 bus runs at 500 kbit/s and RPM is polled with OBD-II PID 0x0C. If no CAN controller answers, the
 firmware still starts, so it can be programmed and tested on the bench.
 
-Limits: 64 LEDs. The number of effects depends on the EEPROM size: 44 on an Uno or Nano, 48 on
-boards with more EEPROM.
+Limits: 64 LEDs and a welcome pattern of up to 5 s. The number of effects, shift light and welcome
+pattern together, depends on the EEPROM size: 44 on an Uno or Nano, 48 on boards with more EEPROM.
+
+At power on the firmware plays the welcome pattern once, then shows the shift light effects for
+the engine RPM. A program stored by an earlier firmware version (without the welcome pattern) is
+not loaded; program the Arduino again after updating the firmware.
 
 ### Serial protocol
 
@@ -97,11 +126,13 @@ are ignored. At startup the firmware prints `{"ready":true}`.
 
 | Command | Meaning |
 |---|---|
-| `{"cmd":"hello"}` | Reply: firmware name, limits, stored LED and effect counts |
-| `{"cmd":"begin","leds":13,"effects":2}` | Start programming; the stored program is invalidated |
-| `{"cmd":"effect","leds":"B","rpm":[1000,2000],"color":["0000FF","FF0000"],"pattern":"blink","interval":[1000,100]}` | One effect, sent in row order. `leds` is a hex bit mask: bit n = LED n+1 |
+| `{"cmd":"hello"}` | Reply: firmware name, limits, stored LED and effect counts, welcome pattern |
+| `{"cmd":"begin","leds":13,"effects":2,"welcome":3,"welcomeMs":3000}` | Start programming: LED count, shift light effects, welcome effects and welcome duration in ms. The stored program is invalidated |
+| `{"cmd":"effect","leds":"B","rpm":[1000,2000],"color":["0000FF","FF0000"],"pattern":"blink","interval":[1000,100]}` | One effect, sent in row order: shift light effects first, then welcome effects, where `rpm` holds start and end time in ms. `leds` is a hex bit mask: bit n = LED n+1 |
 | `{"cmd":"end"}` | Commit the program to EEPROM |
-| `{"cmd":"rpm","rpm":4500}` | Simulated RPM for 2 s (live preview); `-1` returns to the CAN reading |
+| `{"cmd":"rpm","rpm":4500}` | Simulated RPM for 2 s (live preview); `-1` returns to normal |
+| `{"cmd":"time","ms":1200}` | Show the welcome pattern at this time for 2 s (live preview); `-1` returns to normal |
+| `{"cmd":"play"}` | Play the stored welcome pattern now |
 
 Before each command the desktop application sends a single newline and waits briefly. Updating the
 LED strip blocks interrupts and can drop serial bytes, so the firmware pauses LED updates from that

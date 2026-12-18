@@ -15,12 +15,15 @@ public class EffectEngine {
     /** Position in the blink/fade cycle per effect, 0..65535 = one full cycle. */
     private final Map<Effect, Integer> phases = new IdentityHashMap<>();
 
-    /** Computes the LED colors and advances blink/fade cycles by dtMs milliseconds. */
-    public Color[] render(Project project, int rpm, long dtMs) {
+    /**
+     * Computes the LED colors and advances blink/fade cycles by dtMs milliseconds. value is the
+     * RPM for shift light effects, or the time in ms for welcome effects.
+     */
+    public Color[] render(List<Effect> effects, int ledCount, int value, long dtMs) {
+        int rpm = value;
         dtMs = Math.max(0, Math.min(1000, dtMs));
-        Color[] colors = new Color[project.leds.size()];
+        Color[] colors = new Color[ledCount];
         Arrays.fill(colors, Color.BLACK);
-        List<Effect> effects = project.effects;
         phases.keySet().retainAll(new java.util.HashSet<>(effects));
         for (Effect e : effects) {
             if (!e.isActive(rpm)) {

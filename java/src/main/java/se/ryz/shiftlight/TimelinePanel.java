@@ -53,7 +53,7 @@ public class TimelinePanel extends JPanel {
     public TimelinePanel(AppModel model) {
         super(new BorderLayout());
         this.model = model;
-        setBorder(BorderFactory.createTitledBorder("Effects – evaluated top to bottom, lower rows override upper rows"));
+        setBorder(BorderFactory.createTitledBorder(title()));
         JScrollPane scroll = new JScrollPane(rows);
         scroll.setColumnHeaderView(ruler);
         scroll.getVerticalScrollBar().setUnitIncrement(ROW_HEIGHT / 2);
@@ -88,7 +88,15 @@ public class TimelinePanel extends JPanel {
             }
 
             @Override
-            public void rpmChanged() {
+            public void positionChanged() {
+                ruler.repaint();
+                rowList.forEach(r -> r.lane.repaint());
+            }
+
+            @Override
+            public void axisChanged() {
+                ((javax.swing.border.TitledBorder) getBorder()).setTitle(title());
+                repaint();
                 ruler.repaint();
                 rowList.forEach(r -> r.lane.repaint());
             }
@@ -99,14 +107,16 @@ public class TimelinePanel extends JPanel {
     private void rebuild() {
         rows.removeAll();
         rowList.clear();
-        List<Effect> effects = model.project().effects;
+        List<Effect> effects = model.effects();
         for (int i = 0; i < effects.size(); i++) {
             EffectRow row = new EffectRow(effects.get(i), i);
             rowList.add(row);
             rows.add(row);
         }
         if (effects.isEmpty()) {
-            JLabel hint = new JLabel("No effects yet. Select LEDs in the layout, choose the settings and press \"Add effect\".");
+            JLabel hint = new JLabel(model.isWelcome() && model.project().welcomeDurationMs == 0
+                    ? "Set a duration above to create a welcome pattern."
+                    : "No effects yet. Select LEDs in the layout, choose the settings and press \"Add effect\".");
             hint.setForeground(Color.GRAY);
             hint.setBorder(BorderFactory.createEmptyBorder(16, 16, 16, 16));
             hint.setAlignmentX(LEFT_ALIGNMENT);
@@ -117,19 +127,31 @@ public class TimelinePanel extends JPanel {
         rows.repaint();
     }
 
-    static int rpmToX(int rpm, int width) {
-        return INSET + (int) Math.round(rpm * (double) (width - 2 * INSET) / Effect.MAX_RPM);
+    private String title() {
+        return model.isWelcome()
+                ? "Welcome pattern – played once at power on; lower rows override upper rows"
+                : "Effects – evaluated top to bottom, lower rows override upper rows";
     }
 
-    static int xToRpm(int x, int width) {
-        int rpm = (int) Math.round((x - INSET) * (double) Effect.MAX_RPM / (width - 2 * INSET));
-        return Math.max(0, Math.min(Effect.MAX_RPM, rpm));
+    /** Axis value (RPM, or ms for the welcome pattern) to x within a lane of the given width. */
+    int rpmToX(int rpm, int width) {
+        return INSET + (int) Math.round(rpm * (double) (width - 2 * INSET) / model.axisMax());
     }
 
-    static void paintGrid(Graphics2D g, int width, int height) {
-        for (int rpm = 0; rpm <= Effect.MAX_RPM; rpm += 500) {
-            int x = rpmToX(rpm, width);
-            g.setColor(rpm % 1000 == 0 ? GRID : new Color(46, 46, 52));
+    int xToRpm(int x, int width) {
+        int rpm = (int) Math.round((x - INSET) * (double) model.axisMax() / (width - 2 * INSET));
+        return Math.max(0, Math.min(model.axisMax(), rpm));
+    }
+
+    /** Light grid lines; dark ones every 1000 (RPM or ms). */
+    private int gridStep() {
+        return model.isWelcome() && model.axisMax() <= 2000 ? 100 : 500;
+    }
+
+    void paintGrid(Graphics2D g, int width, int height) {
+        for (int v = 0; v <= model.axisMax(); v += gridStep()) {
+            int x = rpmToX(v, width);
+            g.setColor(v % 1000 == 0 ? GRID : new Color(46, 46, 52));
             g.drawLine(x, 0, x, height);
         }
     }
@@ -185,7 +207,7 @@ public class TimelinePanel extends JPanel {
 
                 private void set(MouseEvent e) {
                     if (e.getX() >= INFO_WIDTH) {
-                        model.setRpm(xToRpm(e.getX() - INFO_WIDTH, getWidth() - INFO_WIDTH));
+                        model.setPosition(xToRpm(e.getX() - INFO_WIDTH, getWidth() - INFO_WIDTH));
                     }
                 }
             };
@@ -201,24 +223,29 @@ public class TimelinePanel extends JPanel {
             g.fillRect(0, 0, getWidth(), getHeight());
             g.setColor(UIManager.getColor("Label.foreground"));
             g.setFont(getFont().deriveFont(Font.BOLD, 11f));
-            g.drawString("RPM " + model.rpm(), 8, 17);
+            g.drawString(model.format(model.position()), 8, 17);
 
             int w = getWidth() - INFO_WIDTH;
             g.translate(INFO_WIDTH, 0);
             g.setColor(LANE_BG);
             g.fillRect(0, 0, w, getHeight());
             g.setFont(getFont().deriveFont(10f));
-            for (int rpm = 0; rpm <= Effect.MAX_RPM; rpm += 250) {
-                int x = rpmToX(rpm, w);
-                boolean major = rpm % 1000 == 0;
+            boolean welcome = model.isWelcome();
+            int minor = welcome ? 100 : 250;
+            // Short welcome patterns get a label every half second.
+            int labelStep = welcome && model.axisMax() <= 2000 ? 500 : 1000;
+            for (int v = 0; v <= model.axisMax(); v += minor) {
+                int x = rpmToX(v, w);
+                boolean major = v % 1000 == 0;
                 g.setColor(major ? Color.LIGHT_GRAY : Color.GRAY);
-                g.drawLine(x, getHeight() - (major ? 10 : rpm % 500 == 0 ? 6 : 3), x, getHeight());
-                if (major) {
-                    String s = rpm == 0 ? "0" : (rpm / 1000) + "k";
-                    g.drawString(s, x - g.getFontMetrics().stringWidth(s) / 2, 11);
+                g.drawLine(x, getHeight() - (major ? 10 : v % 500 == 0 ? 6 : 3), x, getHeight());
+                if (v % labelStep == 0) {
+                    String s = welcome ? AppModel.secondsShort(v) + " s" : v == 0 ? "0" : (v / 1000) + "k";
+                    int sx = Math.min(x - g.getFontMetrics().stringWidth(s) / 2, w - g.getFontMetrics().stringWidth(s) - 2);
+                    g.drawString(s, sx, 11);
                 }
             }
-            int cx = rpmToX(model.rpm(), w);
+            int cx = rpmToX(model.position(), w);
             g.setColor(CURSOR);
             g.fillPolygon(new int[]{cx - 5, cx + 5, cx}, new int[]{getHeight() - 8, getHeight() - 8, getHeight()}, 3);
             g.dispose();
@@ -303,7 +330,7 @@ public class TimelinePanel extends JPanel {
             boolean selected = model.selectedEffect() == effect;
             Color bg = UIManager.getColor("Panel.background");
             setBackground(selected ? LedPainter.mix(bg, new Color(70, 120, 200), 0.45) : bg);
-            title.setText("<html><b>" + effect.startRpm + "–" + effect.endRpm + " rpm</b> · " + effect.pattern + "</html>");
+            title.setText("<html><b>" + model.formatRange(effect.startRpm, effect.endRpm) + "</b> · " + effect.pattern + "</html>");
             String colors = ProjectIO.toHex(effect.startColor, "#") + " → " + ProjectIO.toHex(effect.endColor, "#");
             String interval = effect.pattern.hasInterval() ? " · " + effect.startInterval + "→" + effect.endInterval + " ms" : "";
             details.setText("LEDs " + Effect.describeLeds(effect.leds) + " · " + colors + interval);
@@ -312,7 +339,7 @@ public class TimelinePanel extends JPanel {
         }
 
         private void move(int delta) {
-            List<Effect> list = model.project().effects;
+            List<Effect> list = model.effects();
             int to = index + delta;
             if (to < 0 || to >= list.size()) {
                 return;
@@ -323,17 +350,17 @@ public class TimelinePanel extends JPanel {
         }
 
         private void cloneEffect() {
-            if (model.project().effects.size() >= ArduinoLink.MAX_EFFECTS) {
+            if (model.project().allEffects().size() >= ArduinoLink.MAX_EFFECTS) {
                 return;
             }
             Effect copy = effect.copy();
-            model.project().effects.add(index + 1, copy);
+            model.effects().add(index + 1, copy);
             model.fireProjectChanged(true);
             model.selectEffect(copy);
         }
 
         private void delete() {
-            model.project().effects.remove(effect);
+            model.effects().remove(effect);
             model.fireProjectChanged(true);
         }
 
@@ -385,14 +412,15 @@ public class TimelinePanel extends JPanel {
                         return;
                     }
                     int delta = xToRpm(e.getX(), getWidth()) - pressRpm;
-                    int snap = e.isAltDown() ? 1 : 50;
+                    int snap = e.isAltDown() ? model.fineStep() : model.snapStep();
+                    int max = model.isWelcome() ? model.project().welcomeDurationMs : Effect.MAX_RPM;
                     Effect ef = row.effect;
                     switch (drag) {
                         case START -> ef.startRpm = clamp(snap(origStart + delta, snap), 0, ef.endRpm);
-                        case END -> ef.endRpm = clamp(snap(origEnd + delta, snap), ef.startRpm, Effect.MAX_RPM);
+                        case END -> ef.endRpm = clamp(snap(origEnd + delta, snap), ef.startRpm, max);
                         case MOVE -> {
                             int len = origEnd - origStart;
-                            int start = clamp(snap(origStart + delta, snap), 0, Effect.MAX_RPM - len);
+                            int start = clamp(snap(origStart + delta, snap), 0, max - len);
                             ef.startRpm = start;
                             ef.endRpm = start + len;
                         }
@@ -420,7 +448,7 @@ public class TimelinePanel extends JPanel {
             };
             addMouseListener(m);
             addMouseMotionListener(m);
-            setToolTipText("Drag the bar to move the RPM range, drag its ends to change start/end RPM. Alt = no snapping.");
+            setToolTipText("Drag the bar to move the range, drag its ends to change start/end. Alt = fine steps.");
         }
 
         private int snap(int v, int step) {
@@ -480,7 +508,7 @@ public class TimelinePanel extends JPanel {
             g.fillRect(x1 - 4, h / 2 - 7, 2, 14);
 
             if (drag != Drag.NONE) {
-                String label = e.startRpm + " – " + e.endRpm;
+                String label = model.formatRange(e.startRpm, e.endRpm);
                 g.setFont(getFont().deriveFont(Font.BOLD, 11f));
                 int tw = g.getFontMetrics().stringWidth(label);
                 int tx = Math.min(Math.max(2, (x0 + x1) / 2 - tw / 2), w - tw - 2);
@@ -490,7 +518,7 @@ public class TimelinePanel extends JPanel {
                 g.drawString(label, tx, h / 2 + 4);
             }
 
-            int cx = rpmToX(model.rpm(), w);
+            int cx = rpmToX(model.position(), w);
             g.setColor(CURSOR);
             g.setStroke(new BasicStroke(1.5f));
             g.drawLine(cx, 0, cx, h);

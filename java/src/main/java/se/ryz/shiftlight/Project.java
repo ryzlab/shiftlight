@@ -6,10 +6,19 @@ import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
 
-/** All LEDs and effects. LED number n (as shown to the user) is leds.get(n - 1). */
+/**
+ * All LEDs and effects. LED number n (as shown to the user) is leds.get(n - 1).
+ *
+ * <p>The welcome pattern is played once at power on, before the shift light starts. Its effects
+ * use the same {@link Effect} class with startRpm/endRpm holding times in milliseconds.
+ */
 public class Project {
+    public static final int MAX_WELCOME_MS = 5000;
+
     public final List<Led> leds = new ArrayList<>();
     public final List<Effect> effects = new ArrayList<>();
+    public final List<Effect> welcomeEffects = new ArrayList<>();
+    public int welcomeDurationMs = 3000;
 
     /** A row of 13 LEDs with a few example effects. */
     public static Project createDefault() {
@@ -24,6 +33,12 @@ public class Project {
         shift.startInterval = 300;
         shift.endInterval = 80;
         p.effects.add(shift);
+
+        // Welcome: fade in green, turn red, fade out.
+        p.welcomeEffects.add(example(0, 12, 0, 1000, Color.BLACK, new Color(0, 255, 0), Pattern.SOLID));
+        p.welcomeEffects.add(example(0, 12, 1000, 2000, new Color(0, 255, 0), new Color(255, 0, 0), Pattern.SOLID));
+        p.welcomeEffects.add(example(0, 12, 2000, 3000, new Color(255, 0, 0), Color.BLACK, Pattern.SOLID));
+        p.welcomeDurationMs = 3000;
         return p;
     }
 
@@ -73,11 +88,18 @@ public class Project {
     }
 
     private void remapEffects(int[] map) {
-        for (Effect e : effects) {
+        for (Effect e : allEffects()) {
             Set<Integer> remapped = remap(e.leds, map);
             e.leds.clear();
             e.leds.addAll(remapped);
         }
+    }
+
+    /** Shift light and welcome effects together. */
+    public List<Effect> allEffects() {
+        List<Effect> all = new ArrayList<>(effects);
+        all.addAll(welcomeEffects);
+        return all;
     }
 
     /** Applies an old-to-new index map (-1 = removed) to a set of LED indices. */

@@ -30,7 +30,7 @@ LEDs can also fade in and out according to RPM.
 # LED Blink pattern
 LEDs changes color from a start color to an
 end color depending on given RPM.
-LED can have one of three blink patterns. Fixed light means the led glows steadily. Blink and fade means that the leds have a start interval and an end interval which they blink according to the current RPM.
+LED can have one of three blink patterns. Fixed light means the led glows steadilye means that the leds have a start interval and an end interval which they blink according to the current RPM.
 
 All these effects works so that a start RPM value and
 an end RPM value is given and the effect transform
@@ -86,3 +86,12 @@ The arduino then continously read the RPM via the CAN-bus from the car and displ
 all the programmed effects.
 The effects are scanned one by one and displayed on the led strip continously depending
 on the RPM read from the car.
+
+
+# Step 2, Welcome Pattern
+now this application looks awesome. Now I want the possibility to create a "Welcome pattern". It should look exactly as the current application, but the rpm slider and x axis in the effects should now be time. I want it to be possible to create an animation that is played when the arduino is powered on.
+The time should be configurable from 0 to 5 seconds in 0.1 seconds interval. It should then be possible to add effects, just as it is now, but the timeline is in seconds.
+When the Arduino is powered on, it should play the created animation once and then work normally as it is now.
+In the desktop application it should be possible to switch between creating/editing welcome pattern and "normal" behaviour.
+When programming, the welcome pattern should be stored in the arduino along with the normal effects.
+The welcome pattern should also be saved/loaded from disk when saving/loading.

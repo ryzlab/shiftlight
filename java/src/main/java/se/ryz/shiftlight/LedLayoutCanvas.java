@@ -211,7 +211,7 @@ public class LedLayoutCanvas extends JComponent {
     }
 
     private void deleteLed(int index) {
-        long used = model.project().effects.stream().filter(ef -> ef.leds.contains(index)).count();
+        long used = model.project().allEffects().stream().filter(ef -> ef.leds.contains(index)).count();
         if (used > 0 && JOptionPane.showConfirmDialog(this,
                 "LED " + (index + 1) + " is used by " + used + " effect(s). Delete it anyway?\nHigher numbered LEDs will be renumbered.",
                 "Delete LED", JOptionPane.OK_CANCEL_OPTION) != JOptionPane.OK_OPTION) {

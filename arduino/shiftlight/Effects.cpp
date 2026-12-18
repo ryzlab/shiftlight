@@ -5,15 +5,17 @@
 //   0..1  magic 'S','L'
 //   2     layout version
 //   3     number of LEDs
-//   4     number of effects
-//   5..   effects, sizeof(Effect) bytes each
+//   4     number of normal effects
+//   5     number of welcome effects
+//   6..7  welcome duration in ms (little endian)
+//   8..   normal effects, then welcome effects, sizeof(Effect) bytes each
 static const uint8_t MAGIC_0 = 'S';
 static const uint8_t MAGIC_1 = 'L';
-static const uint8_t LAYOUT_VERSION = 1;
-static const int HEADER_SIZE = 5;
+static const uint8_t LAYOUT_VERSION = 2;
+static const int HEADER_SIZE = 8;
 
 Effects::Effects(Adafruit_NeoPixel* strip)
-  : strip(strip), ledCount(0), effectCount(0), programming(false),
+  : strip(strip), ledCount(0), effectCount(0), welcomeCount(0), welcomeMs(0), programming(false),
     expectedEffects(0), receivedEffects(0), lastRenderMs(0), lastHash(0) {
   memset(phase, 0, sizeof(phase));
 }
@@ -30,16 +32,22 @@ int Effects::effectAddress(uint8_t index) {
 bool Effects::load() {
   ledCount = 0;
   effectCount = 0;
+  welcomeCount = 0;
+  welcomeMs = 0;
   if (EEPROM.read(0) != MAGIC_0 || EEPROM.read(1) != MAGIC_1 || EEPROM.read(2) != LAYOUT_VERSION) {
     return false;
   }
   uint8_t leds = EEPROM.read(3);
   uint8_t count = EEPROM.read(4);
-  if (leds > MAX_LEDS || count > maxEffects()) {
+  uint8_t welcome = EEPROM.read(5);
+  uint16_t duration = EEPROM.read(6) | (EEPROM.read(7) << 8);
+  if (leds > MAX_LEDS || count + welcome > maxEffects() || duration > MAX_WELCOME_MS) {
     return false;
   }
   ledCount = leds;
   effectCount = count;
+  welcomeCount = welcome;
+  welcomeMs = duration;
   strip->updateLength(ledCount);
   memset(phase, 0, sizeof(phase));
   lastHash = 0xFFFFFFFF;
@@ -52,18 +60,23 @@ void Effects::writeHeader(bool valid) {
   EEPROM.update(2, LAYOUT_VERSION);
   EEPROM.update(3, ledCount);
   EEPROM.update(4, effectCount);
+  EEPROM.update(5, welcomeCount);
+  EEPROM.update(6, welcomeMs & 0xFF);
+  EEPROM.update(7, welcomeMs >> 8);
 }
 
-bool Effects::begin(uint8_t numLeds, uint8_t count) {
-  if (numLeds > MAX_LEDS || count > maxEffects()) {
+bool Effects::begin(uint8_t numLeds, uint8_t normalCount, uint8_t welcome, uint16_t duration) {
+  if (numLeds > MAX_LEDS || normalCount + welcome > maxEffects() || duration > MAX_WELCOME_MS) {
     return false;
   }
   // Invalidate the stored program until end() has been received, so a broken
   // transfer never leaves a half-written program behind.
   ledCount = numLeds;
-  effectCount = 0;
+  effectCount = normalCount;
+  welcomeCount = welcome;
+  welcomeMs = duration;
   writeHeader(false);
-  expectedEffects = count;
+  expectedEffects = normalCount + welcome;
   receivedEffects = 0;
   programming = true;
   strip->clear();
@@ -89,12 +102,11 @@ bool Effects::end() {
     load();
     return false;
   }
-  effectCount = receivedEffects;
   writeHeader(true);
   return load();
 }
 
-bool Effects::render(int rpm, unsigned long nowMs) {
+bool Effects::render(bool welcome, int value, unsigned long nowMs) {
   unsigned long dt = nowMs - lastRenderMs;
   lastRenderMs = nowMs;
   if (dt > 1000) {
@@ -103,17 +115,19 @@ bool Effects::render(int rpm, unsigned long nowMs) {
 
   strip->clear();
   if (!programming) {
-    for (uint8_t i = 0; i < effectCount; i++) {
+    uint8_t first = welcome ? effectCount : 0;
+    uint8_t last = welcome ? effectCount + welcomeCount : effectCount;
+    for (uint8_t i = first; i < last; i++) {
       Effect e;
       EEPROM.get(effectAddress(i), e);
 
-      if (rpm < (int)e.startRpm || rpm > (int)e.endRpm) {
+      if (value < (int)e.startRpm || value > (int)e.endRpm) {
         phase[i] = 0;  // restart the cycle next time the effect becomes active
         continue;
       }
 
       long span = (long)e.endRpm - (long)e.startRpm;
-      long pos = (long)rpm - (long)e.startRpm;
+      long pos = (long)value - (long)e.startRpm;
       #define LERP(a, b) (span == 0 ? (long)(a) : (long)(a) + ((long)(b) - (long)(a)) * pos / span)
 
       uint8_t r = LERP(e.startColor[0], e.endColor[0]);

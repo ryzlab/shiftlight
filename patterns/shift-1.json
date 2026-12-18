@@ -212,5 +212,34 @@
       "startInterval": 1000,
       "endInterval": 100
     }
-  ]
+  ],
+  "welcome": {
+    "durationMs": 700,
+    "effects": [
+      {
+        "leds": [
+          8
+        ],
+        "startMs": 0,
+        "endMs": 400,
+        "startColor": "#0000FF",
+        "endColor": "#FF0000",
+        "pattern": "solid",
+        "startInterval": 1000,
+        "endInterval": 100
+      },
+      {
+        "leds": [
+          7
+        ],
+        "startMs": 400,
+        "endMs": 700,
+        "startColor": "#0000FF",
+        "endColor": "#FF0000",
+        "pattern": "solid",
+        "startInterval": 1000,
+        "endInterval": 100
+      }
+    ]
+  }
 }

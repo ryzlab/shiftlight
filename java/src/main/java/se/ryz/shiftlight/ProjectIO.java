@@ -12,6 +12,8 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * Reads and writes project files. LED numbers in the file are 1-based, as shown in the UI.
@@ -20,7 +22,8 @@ import java.nio.file.Path;
  * {"format":"shiftlight","version":1,
  *  "leds":[{"x":40,"y":60}, ...],
  *  "effects":[{"leds":[1,2,4],"startRpm":1000,"endRpm":2000,"startColor":"#0000FF",
- *              "endColor":"#FF0000","pattern":"blink","startInterval":1000,"endInterval":100}]}
+ *              "endColor":"#FF0000","pattern":"blink","startInterval":1000,"endInterval":100}],
+ *  "welcome":{"durationMs":3000,"effects":[{"leds":[1,2],"startMs":0,"endMs":1000, ...}]}}
  * </pre>
  */
 public final class ProjectIO {
@@ -53,14 +56,23 @@ public final class ProjectIO {
             leds.add(o);
         }
         root.add("leds", leds);
+        root.add("effects", effectsToJson(project.effects, "startRpm", "endRpm"));
+        JsonObject welcome = new JsonObject();
+        welcome.addProperty("durationMs", project.welcomeDurationMs);
+        welcome.add("effects", effectsToJson(project.welcomeEffects, "startMs", "endMs"));
+        root.add("welcome", welcome);
+        return root;
+    }
+
+    private static JsonArray effectsToJson(List<Effect> list, String startKey, String endKey) {
         JsonArray effects = new JsonArray();
-        for (Effect e : project.effects) {
+        for (Effect e : list) {
             JsonObject o = new JsonObject();
             JsonArray numbers = new JsonArray();
             e.leds.forEach(i -> numbers.add(i + 1));
             o.add("leds", numbers);
-            o.addProperty("startRpm", e.startRpm);
-            o.addProperty("endRpm", e.endRpm);
+            o.addProperty(startKey, e.startRpm);
+            o.addProperty(endKey, e.endRpm);
             o.addProperty("startColor", toHex(e.startColor, "#"));
             o.addProperty("endColor", toHex(e.endColor, "#"));
             o.addProperty("pattern", e.pattern.id());
@@ -68,8 +80,7 @@ public final class ProjectIO {
             o.addProperty("endInterval", e.endInterval);
             effects.add(o);
         }
-        root.add("effects", effects);
-        return root;
+        return effects;
     }
 
     public static Project fromJson(JsonObject root) {
@@ -78,17 +89,31 @@ public final class ProjectIO {
             JsonObject o = el.getAsJsonObject();
             p.leds.add(new Led(o.get("x").getAsInt(), o.get("y").getAsInt()));
         }
-        for (JsonElement el : root.getAsJsonArray("effects")) {
+        p.effects.addAll(effectsFromJson(root.getAsJsonArray("effects"), p.leds.size(), "startRpm", "endRpm", Effect.MAX_RPM));
+        // Files from before the welcome pattern have no "welcome" object.
+        p.welcomeDurationMs = 0;
+        if (root.has("welcome")) {
+            JsonObject welcome = root.getAsJsonObject("welcome");
+            p.welcomeDurationMs = clamp(welcome.get("durationMs").getAsInt(), 0, Project.MAX_WELCOME_MS);
+            p.welcomeEffects.addAll(effectsFromJson(welcome.getAsJsonArray("effects"), p.leds.size(),
+                    "startMs", "endMs", p.welcomeDurationMs));
+        }
+        return p;
+    }
+
+    private static List<Effect> effectsFromJson(JsonArray array, int ledCount, String startKey, String endKey, int max) {
+        List<Effect> list = new ArrayList<>();
+        for (JsonElement el : array) {
             JsonObject o = el.getAsJsonObject();
             Effect e = new Effect();
             for (JsonElement n : o.getAsJsonArray("leds")) {
                 int index = n.getAsInt() - 1;
-                if (index >= 0 && index < p.leds.size()) {
+                if (index >= 0 && index < ledCount) {
                     e.leds.add(index);
                 }
             }
-            e.startRpm = clamp(o.get("startRpm").getAsInt(), 0, Effect.MAX_RPM);
-            e.endRpm = clamp(o.get("endRpm").getAsInt(), e.startRpm, Effect.MAX_RPM);
+            e.startRpm = clamp(o.get(startKey).getAsInt(), 0, max);
+            e.endRpm = clamp(o.get(endKey).getAsInt(), e.startRpm, max);
             e.startColor = fromHex(o.get("startColor").getAsString());
             e.endColor = fromHex(o.get("endColor").getAsString());
             e.pattern = Pattern.fromId(o.get("pattern").getAsString());
@@ -98,9 +123,9 @@ public final class ProjectIO {
             if (o.has("endInterval")) {
                 e.endInterval = clamp(o.get("endInterval").getAsInt(), Effect.MIN_INTERVAL, Effect.MAX_INTERVAL);
             }
-            p.effects.add(e);
+            list.add(e);
         }
-        return p;
+        return list;
     }
 
     static int clamp(int v, int min, int max) {

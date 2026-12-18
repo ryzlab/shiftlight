@@ -28,16 +28,24 @@ const unsigned long FRAME_MS = 10;
 // command has been handled, LED updates are paused. If the command never
 // arrives, updates resume after this timeout.
 const unsigned long SERIAL_QUIET_MS = 100;
-// An RPM sent from the desktop simulator overrides the CAN reading this long.
-const unsigned long SIMULATED_RPM_TIMEOUT_MS = 2000;
+// An RPM or welcome time sent from the desktop simulator overrides normal
+// operation this long.
+const unsigned long SIMULATION_TIMEOUT_MS = 2000;
 
 RPMReader rpmReader(CS_PIN, INT_PIN);
 Adafruit_NeoPixel strip(0, LED_PIN, NEO_RGB + NEO_KHZ800);
 Effects effects(&strip);
 
 bool canOk = false;
-int simulatedRpm = -1;
-unsigned long simulatedRpmAt = 0;
+// Simulation from the desktop app: an RPM (instead of the CAN reading) or a
+// point in time of the welcome pattern.
+enum SimulationKind { SIM_NONE, SIM_RPM, SIM_WELCOME };
+SimulationKind simulation = SIM_NONE;
+int simulatedValue = 0;
+unsigned long simulatedAt = 0;
+// Welcome pattern playback, started at power on and by the "play" command.
+bool welcomePlaying = false;
+unsigned long welcomeStartedAt = 0;
 unsigned long lastSerialByteAt = 0;
 bool commandPending = false;  // bytes received since the last handled command
 unsigned long lastFrameAt = 0;
@@ -67,6 +75,8 @@ void replyHello() {
   doc["maxEffects"] = effects.maxEffects();
   doc["leds"] = effects.numLeds();
   doc["effects"] = effects.numEffects();
+  doc["welcome"] = effects.numWelcomeEffects();
+  doc["welcomeMs"] = effects.welcomeDuration();
   doc["can"] = canOk;
   doc["rpm"] = rpmReader.getCurrentRpm();
   serializeJson(doc, Serial);
@@ -140,6 +150,15 @@ void handleEffect(JsonDocument& doc) {
   replyOk();
 }
 
+// value < 0 ends the simulation.
+void simulate(SimulationKind kind, long value) {
+  simulation = value < 0 ? SIM_NONE : kind;
+  simulatedValue = value;
+  simulatedAt = millis();
+}
+
+void startWelcome();
+
 void handleLine(char* text) {
   JsonDocument doc;
   DeserializationError err = deserializeJson(doc, text);
@@ -156,9 +175,13 @@ void handleLine(char* text) {
   } else if (strcmp(cmd, "begin") == 0) {
     long leds = doc["leds"] | -1L;
     long count = doc["effects"] | -1L;
+    long welcome = doc["welcome"] | 0L;
+    long welcomeMs = doc["welcomeMs"] | 0L;
     if (leds < 0 || leds > MAX_LEDS) return replyError(F("too many leds"));
-    if (count < 0 || count > effects.maxEffects()) return replyError(F("too many effects"));
-    effects.begin(leds, count);
+    if (count < 0 || welcome < 0 || count + welcome > effects.maxEffects()) return replyError(F("too many effects"));
+    if (welcomeMs < 0 || welcomeMs > MAX_WELCOME_MS) return replyError(F("bad welcome duration"));
+    welcomePlaying = false;
+    effects.begin(leds, count, welcome, welcomeMs);
     replyOk();
   } else if (strcmp(cmd, "effect") == 0) {
     handleEffect(doc);
@@ -167,8 +190,15 @@ void handleLine(char* text) {
     replyOk();
   } else if (strcmp(cmd, "rpm") == 0) {
     long rpm = doc["rpm"] | -1L;
-    simulatedRpm = rpm > MAX_RPM ? MAX_RPM : rpm;
-    simulatedRpmAt = millis();
+    simulate(SIM_RPM, rpm > MAX_RPM ? MAX_RPM : rpm);
+    replyOk();
+  } else if (strcmp(cmd, "time") == 0) {
+    long ms = doc["ms"] | -1L;
+    simulate(SIM_WELCOME, ms > MAX_WELCOME_MS ? MAX_WELCOME_MS : ms);
+    replyOk();
+  } else if (strcmp(cmd, "play") == 0) {
+    simulation = SIM_NONE;
+    startWelcome();
     replyOk();
   } else {
     replyError(F("unknown cmd"));
@@ -199,12 +229,35 @@ void readSerial() {
 }
 
 int currentRpm() {
-  if (simulatedRpm >= 0 && millis() - simulatedRpmAt < SIMULATED_RPM_TIMEOUT_MS) {
-    return simulatedRpm;
-  }
-  simulatedRpm = -1;
   int rpm = canOk ? rpmReader.getCurrentRpm() : 0;
   return rpm < 0 ? 0 : rpm;
+}
+
+void startWelcome() {
+  welcomePlaying = effects.numWelcomeEffects() > 0 && effects.welcomeDuration() > 0;
+  welcomeStartedAt = millis();
+}
+
+// Renders the current frame: simulation from the desktop app, else the welcome
+// pattern while it plays, else the normal effects for the engine RPM.
+bool renderFrame(unsigned long now) {
+  if (simulation != SIM_NONE && now - simulatedAt >= SIMULATION_TIMEOUT_MS) {
+    simulation = SIM_NONE;
+  }
+  if (simulation == SIM_WELCOME) {
+    return effects.render(true, simulatedValue, now);
+  }
+  if (simulation == SIM_RPM) {
+    return effects.render(false, simulatedValue, now);
+  }
+  if (welcomePlaying) {
+    unsigned long t = now - welcomeStartedAt;
+    if (t <= effects.welcomeDuration()) {
+      return effects.render(true, (int)t, now);
+    }
+    welcomePlaying = false;
+  }
+  return effects.render(false, currentRpm(), now);
 }
 
 void setup() {
@@ -214,6 +267,7 @@ void setup() {
   effects.load();
   strip.clear();
   strip.show();
+  startWelcome();
   Serial.println(F("{\"ready\":true}"));
 }
 
@@ -226,7 +280,7 @@ void loop() {
   unsigned long now = millis();
   if (now - lastFrameAt >= FRAME_MS) {
     lastFrameAt = now;
-    if (effects.render(currentRpm(), now)) {
+    if (renderFrame(now)) {
       showPending = true;
     }
     bool serialBusy = commandPending && now - lastSerialByteAt < SERIAL_QUIET_MS;

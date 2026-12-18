@@ -21,8 +21,10 @@ import java.awt.Insets;
  */
 public class EffectEditorPanel extends JPanel {
     private final AppModel model;
-    private final JSpinner startRpm = rpmSpinner(1000);
-    private final JSpinner endRpm = rpmSpinner(2000);
+    private final JSpinner startRpm = new JSpinner();
+    private final JSpinner endRpm = new JSpinner();
+    private final JLabel startLabel = new JLabel();
+    private final JLabel endLabel = new JLabel();
     private final ColorButton startColor = new ColorButton("Start color", Color.BLUE);
     private final ColorButton endColor = new ColorButton("End color", Color.RED);
     private final JComboBox<Pattern> pattern = new JComboBox<>(Pattern.values());
@@ -51,7 +53,7 @@ public class EffectEditorPanel extends JPanel {
         c.fill = GridBagConstraints.NONE;
 
         c.gridy = 1;
-        add(new JLabel("Start RPM:"), at(c, 0));
+        add(startLabel, at(c, 0));
         add(startRpm, at(c, 1));
         add(new JLabel("Start color:"), at(c, 2));
         add(startColor, at(c, 3));
@@ -59,7 +61,7 @@ public class EffectEditorPanel extends JPanel {
         add(startInterval, at(c, 5));
 
         c.gridy = 2;
-        add(new JLabel("End RPM:"), at(c, 0));
+        add(endLabel, at(c, 0));
         add(endRpm, at(c, 1));
         add(new JLabel("End color:"), at(c, 2));
         add(endColor, at(c, 3));
@@ -82,8 +84,6 @@ public class EffectEditorPanel extends JPanel {
         c.weightx = 1;
         add(new JLabel(), at(c, 6));
 
-        startInterval.setToolTipText("Milliseconds for one full on/off cycle at the start RPM");
-        endInterval.setToolTipText("Milliseconds for one full on/off cycle at the end RPM");
         pattern.addActionListener(e -> updateEnabled());
         editingLabel.setFont(editingLabel.getFont().deriveFont(Font.ITALIC));
 
@@ -94,6 +94,15 @@ public class EffectEditorPanel extends JPanel {
             @Override
             public void ledSelectionChanged() {
                 updateLedsLabel();
+            }
+
+            @Override
+            public void axisChanged() {
+                configureAxis();
+                Effect sel = model.selectedEffect();
+                if (sel != null) {
+                    load(sel);
+                }
             }
 
             @Override
@@ -110,12 +119,13 @@ public class EffectEditorPanel extends JPanel {
                 Effect sel = model.selectedEffect();
                 // Keep the RPM fields in step when the row is dragged on the timeline.
                 if (sel != null && !structural) {
-                    startRpm.setValue(sel.startRpm);
-                    endRpm.setValue(sel.endRpm);
+                    setAxisValue(startRpm, sel.startRpm);
+                    setAxisValue(endRpm, sel.endRpm);
                 }
                 updateEnabled();
             }
         });
+        configureAxis();
         updateLedsLabel();
         updateEnabled();
     }
@@ -125,10 +135,40 @@ public class EffectEditorPanel extends JPanel {
         return (GridBagConstraints) c.clone();
     }
 
-    private static JSpinner rpmSpinner(int value) {
-        JSpinner s = new JSpinner(new SpinnerNumberModel(value, 0, Effect.MAX_RPM, 100));
-        s.setEditor(new JSpinner.NumberEditor(s, "#"));
-        return s;
+    /** Start/end fields: RPM in shift light mode, seconds in steps of 0.1 for the welcome pattern. */
+    private void configureAxis() {
+        boolean welcome = model.isWelcome();
+        startLabel.setText(welcome ? "Start time (s):" : "Start RPM:");
+        endLabel.setText(welcome ? "End time (s):" : "End RPM:");
+        int duration = model.project().welcomeDurationMs;
+        int start = welcome ? 0 : 1000;
+        int end = welcome ? Math.min(1000, duration) : 2000;
+        configureAxisSpinner(startRpm, start);
+        configureAxisSpinner(endRpm, end);
+        String unit = welcome ? "time" : "RPM";
+        startInterval.setToolTipText("Milliseconds for one full on/off cycle at the start " + unit);
+        endInterval.setToolTipText("Milliseconds for one full on/off cycle at the end " + unit);
+    }
+
+    private void configureAxisSpinner(JSpinner s, int value) {
+        if (model.isWelcome()) {
+            double max = model.project().welcomeDurationMs / 1000.0;
+            s.setModel(new SpinnerNumberModel(Math.min(value, model.project().welcomeDurationMs) / 1000.0, 0.0, max, 0.1));
+            s.setEditor(new JSpinner.NumberEditor(s, "0.0"));
+        } else {
+            s.setModel(new SpinnerNumberModel(value, 0, Effect.MAX_RPM, 100));
+            s.setEditor(new JSpinner.NumberEditor(s, "#"));
+        }
+    }
+
+    /** Spinner value as RPM, or ms for the welcome pattern. */
+    private int axisValue(JSpinner s) {
+        Number n = (Number) s.getValue();
+        return model.isWelcome() ? (int) Math.round(n.doubleValue() * 1000) : n.intValue();
+    }
+
+    private void setAxisValue(JSpinner s, int value) {
+        s.setValue(model.isWelcome() ? (Object) (value / 1000.0) : (Object) value);
     }
 
     private static JSpinner intervalSpinner(int value) {
@@ -138,8 +178,8 @@ public class EffectEditorPanel extends JPanel {
     }
 
     private void load(Effect e) {
-        startRpm.setValue(e.startRpm);
-        endRpm.setValue(e.endRpm);
+        setAxisValue(startRpm, e.startRpm);
+        setAxisValue(endRpm, e.endRpm);
         startColor.setColor(e.startColor);
         endColor.setColor(e.endColor);
         pattern.setSelectedItem(e.pattern);
@@ -159,7 +199,7 @@ public class EffectEditorPanel extends JPanel {
         endInterval.setEnabled(interval);
         Effect sel = model.selectedEffect();
         updateButton.setEnabled(sel != null);
-        editingLabel.setText(sel == null ? "" : "Selected: effect " + (model.project().effects.indexOf(sel) + 1));
+        editingLabel.setText(sel == null ? "" : "Selected: effect " + (model.effects().indexOf(sel) + 1));
     }
 
     /** Builds an effect from the form, or returns null after telling the user what is wrong. */
@@ -170,10 +210,12 @@ public class EffectEditorPanel extends JPanel {
         }
         Effect e = new Effect();
         e.leds.addAll(model.selectedLeds());
-        int a = (Integer) startRpm.getValue();
-        int b = (Integer) endRpm.getValue();
+        int a = axisValue(startRpm);
+        int b = axisValue(endRpm);
         if (a > b) {
-            JOptionPane.showMessageDialog(this, "Start RPM must not be higher than end RPM.");
+            JOptionPane.showMessageDialog(this, model.isWelcome()
+                    ? "Start time must not be later than end time."
+                    : "Start RPM must not be higher than end RPM.");
             return null;
         }
         e.startRpm = a;
@@ -191,11 +233,12 @@ public class EffectEditorPanel extends JPanel {
         if (e == null) {
             return;
         }
-        if (model.project().effects.size() >= ArduinoLink.MAX_EFFECTS) {
-            JOptionPane.showMessageDialog(this, "The firmware can store at most " + ArduinoLink.MAX_EFFECTS + " effects.");
+        if (model.project().allEffects().size() >= ArduinoLink.MAX_EFFECTS) {
+            JOptionPane.showMessageDialog(this, "The firmware can store at most " + ArduinoLink.MAX_EFFECTS
+                    + " effects, shift light and welcome pattern together.");
             return;
         }
-        model.project().effects.add(e);
+        model.effects().add(e);
         model.fireProjectChanged(true);
         model.selectEffect(e);
     }
