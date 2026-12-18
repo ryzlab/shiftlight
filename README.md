@@ -112,7 +112,20 @@ bus runs at 500 kbit/s and RPM is polled with OBD-II PID 0x0C. If no CAN control
 firmware still starts, so it can be programmed and tested on the bench.
 
 Limits: 64 LEDs and a welcome pattern of up to 5 s. The number of effects, shift light and welcome
-pattern together, depends on the EEPROM size: 44 on an Uno or Nano, 48 on boards with more EEPROM.
+pattern together, depends on the board:
+
+| Board | Effects |
+|---|---|
+| Uno, Nano and other ATmega328P boards | 44 (1 KB EEPROM) |
+| Mega 2560 | 48 (firmware limit for AVR boards, set by their RAM) |
+| Nano R4, Uno R4 | 255 (most the EEPROM header can hold) |
+
+The app asks the connected board for its limit when programming.
+
+The Nano R4 needs the *Arduino UNO R4 Boards* package (`arduino:renesas_uno`). Its EEPROM is
+emulated in flash and slow to read byte by byte, so on non-AVR boards the firmware keeps a copy of
+the effects in RAM. It has native USB, so opening the serial port does not restart it; the app then
+takes about 2.5 s to connect while it waits for a start-up message that never comes.
 
 At power on the firmware plays the welcome pattern once, then shows the shift light effects for
 the engine RPM. A program stored by an earlier firmware version (without the welcome pattern) is

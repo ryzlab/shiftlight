@@ -48,21 +48,39 @@ bool Effects::load() {
   effectCount = count;
   welcomeCount = welcome;
   welcomeMs = duration;
+#ifdef CACHE_EFFECTS
+  for (int i = 0; i < count + welcome; i++) {
+    EEPROM.get(effectAddress(i), cache[i]);
+  }
+#endif
   strip->updateLength(ledCount);
   memset(phase, 0, sizeof(phase));
   lastHash = 0xFFFFFFFF;
   return true;
 }
 
+void Effects::readEffect(uint8_t index, Effect& effect) const {
+#ifdef CACHE_EFFECTS
+  effect = cache[index];
+#else
+  EEPROM.get(effectAddress(index), effect);
+#endif
+}
+
 void Effects::writeHeader(bool valid) {
-  EEPROM.update(0, valid ? MAGIC_0 : 0xFF);
-  EEPROM.update(1, valid ? MAGIC_1 : 0xFF);
-  EEPROM.update(2, LAYOUT_VERSION);
-  EEPROM.update(3, ledCount);
-  EEPROM.update(4, effectCount);
-  EEPROM.update(5, welcomeCount);
-  EEPROM.update(6, welcomeMs & 0xFF);
-  EEPROM.update(7, welcomeMs >> 8);
+  // Written in one put(): on boards with flash-emulated EEPROM (R4) every
+  // separate write erases and rewrites a whole flash block.
+  uint8_t header[HEADER_SIZE] = {
+    valid ? MAGIC_0 : (uint8_t)0xFF,
+    valid ? MAGIC_1 : (uint8_t)0xFF,
+    LAYOUT_VERSION,
+    ledCount,
+    effectCount,
+    welcomeCount,
+    (uint8_t)(welcomeMs & 0xFF),
+    (uint8_t)(welcomeMs >> 8)
+  };
+  EEPROM.put(0, header);
 }
 
 bool Effects::begin(uint8_t numLeds, uint8_t normalCount, uint8_t welcome, uint16_t duration) {
@@ -119,7 +137,7 @@ bool Effects::render(bool welcome, int value, unsigned long nowMs) {
     uint8_t last = welcome ? effectCount + welcomeCount : effectCount;
     for (uint8_t i = first; i < last; i++) {
       Effect e;
-      EEPROM.get(effectAddress(i), e);
+      readEffect(i, e);
 
       if (value < (int)e.startRpm || value > (int)e.endRpm) {
         phase[i] = 0;  // restart the cycle next time the effect becomes active

@@ -235,7 +235,7 @@ public class EffectEditorPanel extends JPanel {
         }
         if (model.project().allEffects().size() >= ArduinoLink.MAX_EFFECTS) {
             JOptionPane.showMessageDialog(this, "The firmware can store at most " + ArduinoLink.MAX_EFFECTS
-                    + " effects, shift light and welcome pattern together.");
+                    + " effects, shift light and welcome pattern together (44 on an Uno or Nano).");
             return;
         }
         model.effects().add(e);

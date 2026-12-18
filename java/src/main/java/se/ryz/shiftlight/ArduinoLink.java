@@ -34,7 +34,8 @@ public class ArduinoLink implements Closeable {
     public static final int BAUD_RATE = 115200;
     /** Limits of the firmware (MAX_LEDS / MAX_EFFECTS in Effects.h). */
     public static final int MAX_LEDS = 64;
-    public static final int MAX_EFFECTS = 48;   // shift light and welcome effects together
+    /** Shift light and welcome effects together, on boards with more RAM (e.g. Nano R4); 48 on an Uno or Nano. The connected board reports its real limit. */
+    public static final int MAX_EFFECTS = 255;
 
     private final SerialPort port;
     private final StringBuilder buffer = new StringBuilder();

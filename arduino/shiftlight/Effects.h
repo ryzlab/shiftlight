@@ -7,9 +7,19 @@
 // Maximum number of LEDs supported in a strip. Each effect stores one bit per LED.
 const uint8_t MAX_LEDS = 64;
 const uint8_t MASK_BYTES = MAX_LEDS / 8;
-// Upper bound for effects (normal + welcome) kept in RAM-side state (blink
-// phase). The real limit also depends on the EEPROM size, see maxEffects().
+// Upper bound for effects, normal and welcome together. The real limit also
+// depends on the EEPROM size, see maxEffects().
+#if defined(__AVR__)
+// Classic AVR boards (Uno, Nano): 2 KB RAM. Effects are read from EEPROM on
+// every frame, which is fast on AVR.
 const uint8_t MAX_EFFECTS = 48;
+#else
+// Boards with more RAM (e.g. Nano R4, Uno R4). Their EEPROM is emulated in
+// flash and slow to read byte by byte, so effects are cached in RAM. 255 is
+// the most the one-byte counts in the EEPROM header can hold.
+const uint8_t MAX_EFFECTS = 255;
+#define CACHE_EFFECTS 1
+#endif
 
 enum Pattern : uint8_t {
   PATTERN_SOLID = 0,
@@ -69,10 +79,14 @@ class Effects {
     uint8_t expectedEffects;
     uint8_t receivedEffects;
     uint16_t phase[MAX_EFFECTS];  // 0..65535 = one full blink/fade cycle
+#ifdef CACHE_EFFECTS
+    Effect cache[MAX_EFFECTS];    // copy of the effects in EEPROM
+#endif
     unsigned long lastRenderMs;
     uint32_t lastHash;
 
     static int effectAddress(uint8_t index);
+    void readEffect(uint8_t index, Effect& effect) const;
     void writeHeader(bool valid);
 };
 

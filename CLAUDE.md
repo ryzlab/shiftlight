@@ -16,10 +16,11 @@ Desktop app (run from `java/`, Gradle wrapper, Java 17 target):
 ./gradlew jpackage                              # app with bundled runtime: build/jpackage/ (-PinstallerType=dmg|pkg|deb|rpm|msi|exe)
 ```
 
-Firmware compile check (no arduino-cli on PATH; the Arduino IDE bundles one):
+Firmware compile check (no arduino-cli on PATH; the Arduino IDE bundles one). Check both targets, they differ (see `CACHE_EFFECTS` below):
 
 ```
 "/Applications/Arduino IDE.app/Contents/Resources/app/lib/backend/resources/arduino-cli" compile --fqbn arduino:avr:uno arduino/shiftlight
+"/Applications/Arduino IDE.app/Contents/Resources/app/lib/backend/resources/arduino-cli" compile --fqbn arduino:renesas_uno:nanor4 arduino/shiftlight
 ```
 
 `jpackage` packages the fat jar with a jlinked runtime of `java.base,java.desktop,jdk.unsupported` (from `jdeps`); add a module there if new code uses one. It only builds for the OS it runs on. Icons (`packaging/icon/shiftlight.{icns,ico,png}` for jpackage, `src/main/resources/icons/` for the window/Dock) are generated files: edit `packaging/icon/IconGenerator.java` and rerun `java packaging/icon/IconGenerator.java` from `java/`.
@@ -47,7 +48,7 @@ The core concept is an **effect**: a set of LEDs, an RPM range, start/end color,
 ### Firmware (`arduino/shiftlight`)
 
 - `shiftlight.ino`: serial JSON command handling (`hello`, `begin`/`effect`/`end` programming, `rpm` simulation override), frame loop every 10 ms, `strip.show()` only when the pixel hash changed.
-- `Effects`: EEPROM layout version 2 (8-byte header: magic `'S','L'`, version, LED count, normal count, welcome count, welcome ms; then packed 23-byte `Effect` structs, normal first, then welcome). A header with another version is ignored, so changing the layout means reprogramming. `render(welcome, value, now)` evaluates one of the two ranges. `renderFrame()` in the sketch picks what to show: simulation from the desktop (`rpm`/`time` commands, 2 s timeout), else the welcome pattern while it plays, else normal effects at the CAN RPM. Effects are read from EEPROM on every frame rather than cached in RAM (Uno has 2 KB RAM). `begin` invalidates the header so an interrupted transfer never leaves a half-written program. Limits: `MAX_LEDS = 64`, `MAX_EFFECTS = 48` for normal and welcome together, further capped by EEPROM size (44 on an Uno), `MAX_WELCOME_MS = 5000`; the Java constants in `ArduinoLink` mirror these.
+- `Effects`: EEPROM layout version 2 (8-byte header: magic `'S','L'`, version, LED count, normal count, welcome count, welcome ms; then packed 23-byte `Effect` structs, normal first, then welcome). A header with another version is ignored, so changing the layout means reprogramming. `render(welcome, value, now)` evaluates one of the two ranges. `renderFrame()` in the sketch picks what to show: simulation from the desktop (`rpm`/`time` commands, 2 s timeout), else the welcome pattern while it plays, else normal effects at the CAN RPM. On AVR, effects are read from EEPROM on every frame rather than cached in RAM (Uno has 2 KB RAM). On other boards (`CACHE_EFFECTS`, e.g. Nano R4) the EEPROM is emulated in flash: byte reads are slow, so effects are cached in RAM by `load()`, and every separate write erases a 1 KB flash block, so write in as few `EEPROM.put` calls as possible. `begin` invalidates the header so an interrupted transfer never leaves a half-written program. Limits: `MAX_LEDS = 64`, `MAX_EFFECTS` (normal and welcome together) 48 on AVR and 255 elsewhere (one-byte counts in the header), further capped by EEPROM size (44 on an Uno), `MAX_WELCOME_MS = 5000`; the Java constants in `ArduinoLink` mirror these.
 - `RPMReader`: MCP2515 over SPI, OBD-II PID 0x0C polled at 10 Hz, reports 0 after 1 s without a response. `init()` returns false instead of hanging, so the firmware works on the bench without CAN.
 - Pins: LED data D4, MCP2515 CS D10 / INT D2. Strip uses `NEO_RGB` ordering for the APA-106.
 
