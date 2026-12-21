@@ -6,6 +6,7 @@ import javax.swing.BorderFactory;
 import javax.swing.ButtonGroup;
 import javax.swing.ImageIcon;
 import javax.swing.JButton;
+import javax.swing.JComponent;
 import javax.swing.JFileChooser;
 import javax.swing.JFrame;
 import javax.swing.JLabel;
@@ -54,6 +55,8 @@ public class Shiftlight extends JFrame {
     private final JSpinner welcomeDuration = new JSpinner(
             new SpinnerNumberModel(3.0, 0.0, Project.MAX_WELCOME_MS / 1000.0, 0.1));
     private boolean updatingModeControls;
+    private final JMenuItem undoItem = new JMenuItem("Undo");
+    private final JMenuItem redoItem = new JMenuItem("Redo");
     private final JLabel status = new JLabel(" ");
     private final SimulatorPanel simulator = new SimulatorPanel(model);
 
@@ -135,6 +138,11 @@ public class Shiftlight extends JFrame {
             public void axisChanged() {
                 updateModeControls();
             }
+
+            @Override
+            public void undoStateChanged() {
+                updateUndoItems();
+            }
         });
         simulator.liveCheckBox().addActionListener(e -> {
             if (simulator.liveCheckBox().isSelected()) {
@@ -190,12 +198,31 @@ public class Shiftlight extends JFrame {
         file.addSeparator();
         file.add(item("Exit", KeyStroke.getKeyStroke(KeyEvent.VK_Q, mask), this::exit));
         bar.add(file);
+        JMenu edit = new JMenu("Edit");
+        undoItem.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_Z, mask));
+        undoItem.addActionListener(e -> model.undo());
+        redoItem.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_Z, mask | KeyEvent.SHIFT_DOWN_MASK));
+        redoItem.addActionListener(e -> model.redo());
+        edit.add(undoItem);
+        edit.add(redoItem);
+        if (!System.getProperty("os.name", "").toLowerCase().startsWith("mac")) {
+            // Ctrl+Y is the usual redo key on Windows and Linux.
+            getRootPane().registerKeyboardAction(e -> model.redo(),
+                    KeyStroke.getKeyStroke(KeyEvent.VK_Y, mask), JComponent.WHEN_IN_FOCUSED_WINDOW);
+        }
+        bar.add(edit);
+        updateUndoItems();
         JMenu arduino = new JMenu("Arduino");
         arduino.add(item("Program", null, this::program));
         arduino.add(item("Play welcome pattern", null, this::playWelcome));
         arduino.add(item("Show device info", null, this::showDeviceInfo));
         bar.add(arduino);
         return bar;
+    }
+
+    private void updateUndoItems() {
+        undoItem.setEnabled(model.canUndo());
+        redoItem.setEnabled(model.canRedo());
     }
 
     private static JMenuItem item(String text, KeyStroke key, Runnable action) {
@@ -317,7 +344,7 @@ public class Shiftlight extends JFrame {
         try {
             ProjectIO.save(model.project(), model.file().toPath());
             config.setLastDirectory(model.file().getAbsoluteFile().getParentFile());
-            model.setDirty(false);
+            model.markSaved();
             status.setText("Saved " + model.file().getName());
             return true;
         } catch (IOException e) {

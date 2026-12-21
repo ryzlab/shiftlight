@@ -1,9 +1,13 @@
 package se.ryz.shiftlight;
 
+import com.google.gson.JsonObject;
+
 import java.io.File;
 import java.text.DecimalFormat;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Deque;
 import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
@@ -38,12 +42,30 @@ public class AppModel {
         /** The mode or the welcome duration changed, so the axis is different. */
         default void axisChanged() {
         }
+
+        /** Undo or redo became available or unavailable. */
+        default void undoStateChanged() {
+        }
     }
+
+    /** Undo steps kept; older ones are dropped. */
+    static final int MAX_UNDO = 200;
 
     private final List<Listener> listeners = new ArrayList<>();
     private Project project = Project.createDefault();
     private File file;
     private boolean dirty;
+
+    // Undo history: snapshots of the whole project (ProjectIO JSON). Projects are small, so this is
+    // simpler and safer than undoing each kind of edit separately.
+    private final Deque<JsonObject> undoStack = new ArrayDeque<>();
+    private final Deque<JsonObject> redoStack = new ArrayDeque<>();
+    /** The project as of the last undo step. */
+    private JsonObject committed;
+    /** The project as last saved or opened. */
+    private JsonObject saved;
+    /** Greater than 0 during a drag: its changes become one undo step when it ends. */
+    private int editDepth;
     private final Set<Integer> selectedLeds = new TreeSet<>();
     private Effect selectedEffect;
     private Mode mode = Mode.SHIFT_LIGHT;
@@ -58,10 +80,16 @@ public class AppModel {
         return project;
     }
 
+    public AppModel() {
+        resetHistory();
+    }
+
     public void setProject(Project project, File file) {
         this.project = project;
         this.file = file;
         this.dirty = false;
+        editDepth = 0;
+        resetHistory();
         selectedLeds.clear();
         selectedEffect = null;
         welcomeMs = Math.min(welcomeMs, project.welcomeDurationMs);
@@ -84,18 +112,118 @@ public class AppModel {
         return dirty;
     }
 
-    public void setDirty(boolean dirty) {
-        this.dirty = dirty;
+    /** Call after saving: the current project is what is on disk. */
+    public void markSaved() {
+        checkpoint();
+        saved = committed;
+        dirty = false;
         listeners.forEach(l -> l.projectChanged(false));
     }
 
+    /**
+     * Call after changing the project. Outside a drag this records an undo step, if the project
+     * actually changed.
+     */
     public void fireProjectChanged(boolean structural) {
         dirty = true;
         if (selectedEffect != null && !effects().contains(selectedEffect)) {
             selectedEffect = null;
             listeners.forEach(Listener::effectSelectionChanged);
         }
+        if (editDepth == 0) {
+            checkpoint();
+        }
         listeners.forEach(l -> l.projectChanged(structural));
+    }
+
+    // ---- Undo and redo ----
+
+    /** Starts a drag: changes until {@link #endEdit()} become a single undo step. */
+    public void beginEdit() {
+        editDepth++;
+    }
+
+    public void endEdit() {
+        if (editDepth == 0) {
+            return;
+        }
+        editDepth--;
+        if (editDepth == 0 && checkpoint()) {
+            listeners.forEach(l -> l.projectChanged(false));
+        }
+    }
+
+    public boolean canUndo() {
+        return !undoStack.isEmpty() && editDepth == 0;
+    }
+
+    public boolean canRedo() {
+        return !redoStack.isEmpty() && editDepth == 0;
+    }
+
+    public void undo() {
+        if (canUndo()) {
+            redoStack.push(committed);
+            restore(undoStack.pop());
+        }
+    }
+
+    public void redo() {
+        if (canRedo()) {
+            undoStack.push(committed);
+            restore(redoStack.pop());
+        }
+    }
+
+    private void resetHistory() {
+        undoStack.clear();
+        redoStack.clear();
+        committed = ProjectIO.toJson(project);
+        saved = committed;
+        listeners.forEach(Listener::undoStateChanged);
+    }
+
+    /** Records an undo step if the project differs from the last one. Returns true if it did. */
+    private boolean checkpoint() {
+        JsonObject now = ProjectIO.toJson(project);
+        if (now.equals(committed)) {
+            return false;
+        }
+        undoStack.push(committed);
+        while (undoStack.size() > MAX_UNDO) {
+            undoStack.removeLast();
+        }
+        redoStack.clear();
+        committed = now;
+        dirty = !committed.equals(saved);
+        listeners.forEach(Listener::undoStateChanged);
+        return true;
+    }
+
+    /** Puts the project back to a snapshot, keeping the same Project object and, where possible, the selection. */
+    private void restore(JsonObject snapshot) {
+        int selectedIndex = selectedEffect == null ? -1 : effects().indexOf(selectedEffect);
+        Project restored = ProjectIO.fromJson(snapshot);
+        project.leds.clear();
+        project.leds.addAll(restored.leds);
+        project.effects.clear();
+        project.effects.addAll(restored.effects);
+        project.welcomeEffects.clear();
+        project.welcomeEffects.addAll(restored.welcomeEffects);
+        project.welcomeDurationMs = restored.welcomeDurationMs;
+        committed = snapshot;
+        dirty = !committed.equals(saved);
+
+        selectedLeds.removeIf(i -> i >= project.leds.size());
+        selectedEffect = selectedIndex >= 0 && selectedIndex < effects().size() ? effects().get(selectedIndex) : null;
+        welcomeMs = Math.min(welcomeMs, project.welcomeDurationMs);
+
+        listeners.forEach(Listener::axisChanged);
+        listeners.forEach(l -> l.projectChanged(true));
+        listeners.forEach(Listener::ledSelectionChanged);
+        listeners.forEach(Listener::effectSelectionChanged);
+        listeners.forEach(Listener::positionChanged);
+        listeners.forEach(Listener::undoStateChanged);
     }
 
     /** Call after Project.removeLed/moveLed with the returned index map. */

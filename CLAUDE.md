@@ -10,7 +10,7 @@ Desktop app (run from `java/`, Gradle wrapper, Java 17 target):
 
 ```
 ./gradlew run                                   # start the app
-./gradlew jar                                   # fat jar: build/libs/shiftlight-2.2.0.jar
+./gradlew jar                                   # fat jar: build/libs/shiftlight-2.3.0.jar
 ./gradlew test                                  # all tests
 ./gradlew test --tests 'se.ryz.shiftlight.EffectTest.blinksWithInterpolatedInterval'   # one test
 ./gradlew jpackage                              # app with bundled runtime: build/jpackage/ (-PinstallerType=dmg|pkg|deb|rpm|msi|exe)
@@ -46,6 +46,7 @@ The core concept is an **effect**: a set of LEDs, an RPM range, start/end color,
 ### Desktop app (`java/src/main/java/se/ryz/shiftlight`)
 
 - `AppModel` is the shared state (project, file/dirty flag, selected LEDs, selected effect, simulator RPM) with a listener interface. `fireProjectChanged(structural)`: `true` when LEDs/effects are added, removed or reordered (the `TimelinePanel` rebuilds its rows), `false` for value edits (rows only refresh). Timeline bar dragging must fire non-structural changes, or the row being dragged is rebuilt mid-drag.
+- Undo/redo lives in `AppModel`: every `fireProjectChanged` outside a drag snapshots the whole project as `ProjectIO` JSON and records an undo step only if it differs from the last one. Mouse drags that fire many changes wrap them in `beginEdit()`/`endEdit()` so the drag is one step. So any new edit needs nothing extra beyond calling `fireProjectChanged`, but anything not stored by `ProjectIO` is not undoable. `restore()` refills the existing `Project` lists (views hold the `Project` object) and keeps the selected row by index. `isDirty()` compares with the snapshot from the last save, so undoing back to it clears the `*`.
 - Selecting an effect row copies its LEDs into the LED selection and loads the `EffectEditorPanel`; edits are applied only through "Update effect".
 - `TimelinePanel` aligns its ruler and lanes through a fixed `INFO_WIDTH` left column and a `Scrollable` rows panel that tracks viewport width; `rpmToX/xToRpm` are the shared mapping.
 - `ArduinoLink` is the serial client (jSerialComm, Gson). In `Shiftlight`, all serial I/O runs on one single-thread executor (`serialThread`), and the `link` field is only touched there. Live preview coalesces RPM sends and re-sends every second, because the firmware's simulated RPM expires after 2 s.

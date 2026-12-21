@@ -38,6 +38,7 @@ public class LedLayoutCanvas extends JComponent {
 
     private final AppModel model;
     private int dragIndex = -1;
+    private boolean editing;  // an LED drag is in progress: one undo step
     private Point pressPoint;
     private Point dragOffset;
     private boolean dragged;
@@ -76,6 +77,8 @@ public class LedLayoutCanvas extends JComponent {
                 if (dragIndex >= 0) {
                     Led led = model.project().leds.get(dragIndex);
                     dragOffset = new Point(e.getX() - led.x, e.getY() - led.y);
+                    model.beginEdit();
+                    editing = true;
                 } else if (e.getClickCount() == 2) {
                     addLed(e.getX(), e.getY());
                     pressPoint = null;
@@ -129,6 +132,10 @@ public class LedLayoutCanvas extends JComponent {
                 }
                 pressPoint = null;
                 dragIndex = -1;
+                if (editing) {
+                    editing = false;
+                    model.endEdit();
+                }
             }
 
             @Override

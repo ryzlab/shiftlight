@@ -404,6 +404,9 @@ public class TimelinePanel extends JPanel {
                     pressRpm = xToRpm(e.getX(), getWidth());
                     origStart = row.effect.startRpm;
                     origEnd = row.effect.endRpm;
+                    if (drag != Drag.NONE) {
+                        model.beginEdit();  // the whole drag is one undo step
+                    }
                 }
 
                 @Override
@@ -432,7 +435,10 @@ public class TimelinePanel extends JPanel {
 
                 @Override
                 public void mouseReleased(MouseEvent e) {
-                    drag = Drag.NONE;
+                    if (drag != Drag.NONE) {
+                        drag = Drag.NONE;
+                        model.endEdit();
+                    }
                     repaint();
                 }
 

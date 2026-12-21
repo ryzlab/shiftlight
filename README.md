@@ -15,7 +15,7 @@ kicad/     PCB
 ```
 cd java
 ./gradlew run                 # start the application
-./gradlew jar                 # build/libs/shiftlight-2.2.0.jar (runs with java -jar)
+./gradlew jar                 # build/libs/shiftlight-2.3.0.jar (runs with java -jar)
 ./gradlew test
 ./gradlew jpackage            # desktop app with bundled Java runtime, see below
 ```
@@ -60,6 +60,10 @@ except that the axis is time instead of RPM:
 
 **File** menu: New, Open, Save and Save As. Files are JSON. The open and save dialogs start in the
 folder last used, which is remembered in `~/.shiftlight/config.json`.
+
+**Edit** menu: Undo (Cmd/Ctrl+Z) and Redo (Cmd/Ctrl+Shift+Z, or Ctrl+Y on Windows and Linux) for
+all changes to LEDs, effects and the welcome pattern. A whole drag is one step. Selecting LEDs or
+effects is not an edit and is not undone.
 
 ### How effects are evaluated
 
