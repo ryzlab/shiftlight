@@ -108,8 +108,10 @@ welcome pattern.
 *Adafruit NeoPixel*, *ArduinoJson* (7.x) and *mcp_can*.
 
 Pins: LED data on D4, MCP2515 CS on D10 and INT on D2 (see the top of `shiftlight.ino`). The CAN
-bus runs at 500 kbit/s and RPM is polled with OBD-II PID 0x0C. If no CAN controller answers, the
-firmware still starts, so it can be programmed and tested on the bench.
+bus runs at 500 kbit/s and RPM is requested with OBD-II PID 0x0C. A new request goes out as soon as
+the car answers the previous one, at most every 20 ms (50 times a second); without an answer it is
+repeated after 100 ms. If no CAN controller answers, the firmware still starts, so it can be
+programmed and tested on the bench.
 
 Limits: 64 LEDs and a welcome pattern of up to 5 s. The number of effects, shift light and welcome
 pattern together, depends on the board:

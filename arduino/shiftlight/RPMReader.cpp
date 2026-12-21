@@ -4,9 +4,9 @@ volatile bool RPMReader::canMsgReceived = false;
 
 RPMReader::RPMReader(byte csPin, byte intPin) : CAN(csPin), intPin(intPin) {
   currentRpm = -1;
-  pollInterval = 100;
   lastRequest = 0;
   lastResponse = 0;
+  answered = false;
 }
 
 bool RPMReader::init() {
@@ -34,17 +34,6 @@ int RPMReader::getCurrentRpm() {
 }
 
 void RPMReader::loop() {
-  // Poll ECU at max safe rate (~10 Hz)
-  if (millis() - lastRequest >= pollInterval) {
-    requestRPM();
-    lastRequest = millis();
-  }
-
-  // No answer from the ECU for a while (engine/ignition off): report 0 RPM
-  if (currentRpm > 0 && millis() - lastResponse > RESPONSE_TIMEOUT_MS) {
-    currentRpm = 0;
-  }
-
   // Handle incoming CAN frames
   if (canMsgReceived) {
     canMsgReceived = false;
@@ -62,11 +51,28 @@ void RPMReader::loop() {
             int rpm = ((buf[3] * 256) + buf[4]) / 4;
             currentRpm = rpm;
             lastResponse = millis();
+            answered = true;
           }
         }
 
       }
     }
+  }
+
+  unsigned long now = millis();
+
+  // No answer from the ECU for a while (engine/ignition off): report 0 RPM
+  if (currentRpm > 0 && now - lastResponse > RESPONSE_TIMEOUT_MS) {
+    currentRpm = 0;
+  }
+
+  // Ask again as soon as the car has answered (at most every
+  // MIN_REQUEST_INTERVAL_MS), or after RETRY_INTERVAL_MS without an answer.
+  unsigned long sinceRequest = now - lastRequest;
+  if ((answered && sinceRequest >= MIN_REQUEST_INTERVAL_MS) || sinceRequest >= RETRY_INTERVAL_MS) {
+    requestRPM();
+    lastRequest = now;
+    answered = false;
   }
 }
 
