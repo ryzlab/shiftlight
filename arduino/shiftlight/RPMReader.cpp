@@ -30,7 +30,10 @@ void RPMReader::requestRPM() {
 }
 
 int RPMReader::getCurrentRpm() {
-  return currentRpm;
+  if (currentRpm <= 0) {
+    return currentRpm;
+  }
+  return (int)estimator.estimate(micros(), currentRpm);
 }
 
 void RPMReader::loop() {
@@ -52,6 +55,7 @@ void RPMReader::loop() {
             currentRpm = rpm;
             lastResponse = millis();
             answered = true;
+            estimator.add(rpm, micros());
           }
         }
 
@@ -64,6 +68,7 @@ void RPMReader::loop() {
   // No answer from the ECU for a while (engine/ignition off): report 0 RPM
   if (currentRpm > 0 && now - lastResponse > RESPONSE_TIMEOUT_MS) {
     currentRpm = 0;
+    estimator.reset();
   }
 
   // Ask again as soon as the car has answered (at most every

@@ -110,7 +110,9 @@ welcome pattern.
 Pins: LED data on D4, MCP2515 CS on D10 and INT on D2 (see the top of `shiftlight.ino`). The CAN
 bus runs at 500 kbit/s and RPM is requested with OBD-II PID 0x0C. A new request goes out as soon as
 the car answers the previous one, at most every 20 ms (50 times a second); without an answer it is
-repeated after 100 ms. If no CAN controller answers, the firmware still starts, so it can be
+repeated after 100 ms. Between readings the firmware estimates the RPM from its recent rate of
+change, so the LEDs move smoothly and climbing RPM shows up sooner; it extrapolates at most 100 ms
+past the last reading. If no CAN controller answers, the firmware still starts, so it can be
 programmed and tested on the bench.
 
 Limits: 64 LEDs and a welcome pattern of up to 5 s. The number of effects, shift light and welcome

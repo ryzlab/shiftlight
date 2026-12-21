@@ -3,6 +3,7 @@
 
 #include <SPI.h>
 #include "mcp_can.h"
+#include "RpmEstimator.h"
 
 class RPMReader {
   private:
@@ -13,6 +14,7 @@ class RPMReader {
     unsigned long lastRequest;
     unsigned long lastResponse;
     bool answered;  // an RPM response arrived since the last request
+    RpmEstimator estimator;
     // A new request is sent as soon as the previous one is answered, but no
     // more often than this, to keep the load on the car's CAN bus down.
     static const unsigned long MIN_REQUEST_INTERVAL_MS = 20;
@@ -26,7 +28,9 @@ class RPMReader {
     RPMReader(byte csPin, byte intPin);
     // Call this once to initialize. Returns false if the CAN controller did not start.
     bool init();
-    // Call this as often as needed to get the current RPM
+    // Call this as often as needed to get the current RPM: the latest reading,
+    // extrapolated to now from the recent rate of change (see RpmEstimator).
+    // -1 until the first reading.
     int getCurrentRpm();
     // Call this to update the RPM from CAN-bus
     void loop();
