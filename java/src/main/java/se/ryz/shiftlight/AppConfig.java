@@ -17,7 +17,8 @@ import java.nio.file.StandardCopyOption;
  * User settings kept between runs, in ~/.shiftlight/config.json:
  *
  * <pre>
- * {"lastDirectory": "/Users/me/shiftlight/patterns"}
+ * {"lastDirectory": "/Users/me/shiftlight/patterns",
+ *  "lastFile": "/Users/me/shiftlight/patterns/shift-1.json"}
  * </pre>
  *
  * A missing or unreadable file just means default settings; settings are never worth stopping the
@@ -26,6 +27,7 @@ import java.nio.file.StandardCopyOption;
 public class AppConfig {
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
     private static final String LAST_DIRECTORY = "lastDirectory";
+    private static final String LAST_FILE = "lastFile";
 
     private final Path file;
     private final JsonObject data;
@@ -57,24 +59,55 @@ public class AppConfig {
 
     /** The folder last used to open or save a file, or null if none is known or it no longer exists. */
     public File lastDirectory() {
-        if (!data.has(LAST_DIRECTORY) || !data.get(LAST_DIRECTORY).isJsonPrimitive()) {
-            return null;
-        }
-        File dir = new File(data.get(LAST_DIRECTORY).getAsString());
-        return dir.isDirectory() ? dir : null;
+        File dir = path(LAST_DIRECTORY);
+        return dir != null && dir.isDirectory() ? dir : null;
+    }
+
+    /**
+     * The file last opened or saved, to open again at start, or null if none is known. The file may
+     * since have been moved or deleted: the caller finds out when loading it.
+     */
+    public File lastFile() {
+        return path(LAST_FILE);
     }
 
     /** Remembers the folder and writes the settings file. */
     public void setLastDirectory(File dir) {
-        if (dir == null) {
+        if (dir != null && put(LAST_DIRECTORY, dir)) {
+            save();
+        }
+    }
+
+    /** Remembers the file and its folder, and writes the settings file. */
+    public void setLastFile(File f) {
+        if (f == null) {
             return;
         }
-        String path = dir.getAbsolutePath();
-        if (data.has(LAST_DIRECTORY) && path.equals(data.get(LAST_DIRECTORY).getAsString())) {
-            return;
+        File abs = f.getAbsoluteFile();
+        boolean changed = put(LAST_FILE, abs);
+        changed |= abs.getParentFile() != null && put(LAST_DIRECTORY, abs.getParentFile());
+        if (changed) {
+            save();
         }
-        data.addProperty(LAST_DIRECTORY, path);
-        save();
+    }
+
+    private File path(String key) {
+        JsonElement value = data.get(key);
+        if (value == null || !value.isJsonPrimitive() || value.getAsString().isEmpty()) {
+            return null;
+        }
+        return new File(value.getAsString());
+    }
+
+    /** Stores the absolute path under key; returns false if it was already stored. */
+    private boolean put(String key, File f) {
+        String path = f.getAbsolutePath();
+        JsonElement old = data.get(key);
+        if (old != null && old.isJsonPrimitive() && path.equals(old.getAsString())) {
+            return false;
+        }
+        data.addProperty(key, path);
+        return true;
     }
 
     private void save() {

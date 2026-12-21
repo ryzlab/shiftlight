@@ -52,4 +52,28 @@ class AppConfigTest {
         assertTrue(saved.contains("\"futureSetting\": 42"), saved);
         assertTrue(saved.contains("lastDirectory"), saved);
     }
+
+    @Test
+    void remembersLastFileAndItsFolder(@TempDir Path tmp) throws Exception {
+        Path file = tmp.resolve("config.json");
+        Path patterns = Files.createDirectory(tmp.resolve("patterns"));
+        File pattern = Files.writeString(patterns.resolve("shift-1.json"), "{}").toFile();
+
+        AppConfig first = AppConfig.load(file);
+        assertNull(first.lastFile());
+        first.setLastFile(pattern);
+
+        AppConfig second = AppConfig.load(file);
+        assertEquals(pattern.getAbsoluteFile(), second.lastFile());
+        assertEquals(patterns.toFile().getAbsoluteFile(), second.lastDirectory());
+    }
+
+    @Test
+    void lastFileIsReturnedEvenIfDeleted(@TempDir Path tmp) throws Exception {
+        // The application reports a missing file itself, so the setting is not dropped silently.
+        Path file = tmp.resolve("config.json");
+        File gone = tmp.resolve("gone.json").toFile();
+        AppConfig.load(file).setLastFile(gone);
+        assertEquals(gone.getAbsoluteFile(), AppConfig.load(file).lastFile());
+    }
 }

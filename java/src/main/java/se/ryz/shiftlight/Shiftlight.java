@@ -328,12 +328,31 @@ public class Shiftlight extends JFrame {
         File f = chooser.getSelectedFile();
         try {
             model.setProject(ProjectIO.load(f.toPath()), f);
-            config.setLastDirectory(f.getAbsoluteFile().getParentFile());
+            config.setLastFile(f);
             updateTitle();
             status.setText("Opened " + f.getName());
         } catch (IOException e) {
             JOptionPane.showMessageDialog(this, "Could not open " + f.getName() + ":\n" + e.getMessage(),
                     "Open", JOptionPane.ERROR_MESSAGE);
+        }
+    }
+
+    /** Opens the file last opened or saved, if there is one; otherwise the default project stays. */
+    private void openLastFile() {
+        File f = config.lastFile();
+        if (f == null) {
+            return;
+        }
+        if (!f.isFile()) {
+            status.setText("Last file " + f.getName() + " was not found; started a new project");
+            return;
+        }
+        try {
+            model.setProject(ProjectIO.load(f.toPath()), f);
+            updateTitle();
+            status.setText("Opened " + f.getName());
+        } catch (IOException | RuntimeException e) {
+            status.setText("Could not open last file " + f.getName() + ": " + e.getMessage());
         }
     }
 
@@ -343,7 +362,7 @@ public class Shiftlight extends JFrame {
         }
         try {
             ProjectIO.save(model.project(), model.file().toPath());
-            config.setLastDirectory(model.file().getAbsoluteFile().getParentFile());
+            config.setLastFile(model.file());
             model.markSaved();
             status.setText("Saved " + model.file().getName());
             return true;
@@ -532,7 +551,9 @@ public class Shiftlight extends JFrame {
         System.setProperty("apple.awt.application.name", "Shift light");
         SwingUtilities.invokeLater(() -> {
             FlatDarkLaf.setup();
-            new Shiftlight().setVisible(true);
+            Shiftlight app = new Shiftlight();
+            app.openLastFile();
+            app.setVisible(true);
         });
     }
 }

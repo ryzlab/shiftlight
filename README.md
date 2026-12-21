@@ -59,7 +59,8 @@ except that the axis is time instead of RPM:
 * **Arduino → Play welcome pattern** plays the stored pattern on the Arduino without restarting it.
 
 **File** menu: New, Open, Save and Save As. Files are JSON. The open and save dialogs start in the
-folder last used, which is remembered in `~/.shiftlight/config.json`.
+folder last used, and at start the application opens the file last opened or saved (a new
+project if that file is gone). Both are remembered in `~/.shiftlight/config.json`.
 
 **Edit** menu: Undo (Cmd/Ctrl+Z) and Redo (Cmd/Ctrl+Shift+Z, or Ctrl+Y on Windows and Linux) for
 all changes to LEDs, effects and the welcome pattern. A whole drag is one step. Selecting LEDs or
