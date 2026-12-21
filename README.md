@@ -58,7 +58,8 @@ except that the axis is time instead of RPM:
   slider position on the real LEDs.
 * **Arduino → Play welcome pattern** plays the stored pattern on the Arduino without restarting it.
 
-**File** menu: New, Open, Save and Save As. Files are JSON.
+**File** menu: New, Open, Save and Save As. Files are JSON. The open and save dialogs start in the
+folder last used, which is remembered in `~/.shiftlight/config.json`.
 
 ### How effects are evaluated
 

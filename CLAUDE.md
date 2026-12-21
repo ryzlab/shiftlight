@@ -50,6 +50,7 @@ The core concept is an **effect**: a set of LEDs, an RPM range, start/end color,
 - `TimelinePanel` aligns its ruler and lanes through a fixed `INFO_WIDTH` left column and a `Scrollable` rows panel that tracks viewport width; `rpmToX/xToRpm` are the shared mapping.
 - `ArduinoLink` is the serial client (jSerialComm, Gson). In `Shiftlight`, all serial I/O runs on one single-thread executor (`serialThread`), and the `link` field is only touched there. Live preview coalesces RPM sends and re-sends every second, because the firmware's simulated RPM expires after 2 s.
 - UI theme is FlatLaf dark (`FlatDarkLaf.setup()` in `main`).
+- `AppConfig` holds user settings in `~/.shiftlight/config.json` (currently `lastDirectory` for the file dialogs). It never throws: a missing or broken file means defaults, and unknown keys are kept when writing.
 
 ### Firmware (`arduino/shiftlight`)
 

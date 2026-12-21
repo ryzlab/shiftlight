@@ -46,6 +46,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 /** Desktop application for designing shift light effects and programming the Arduino. */
 public class Shiftlight extends JFrame {
     private final AppModel model = new AppModel();
+    private final AppConfig config = AppConfig.load();
     private final SerialPortComboBox portBox = new SerialPortComboBox();
     private final JButton programButton = new JButton("Program");
     private final JToggleButton shiftLightMode = new JToggleButton("Shift light");
@@ -279,7 +280,12 @@ public class Shiftlight extends JFrame {
     }
 
     private JFileChooser chooser() {
-        JFileChooser chooser = new JFileChooser(model.file() != null ? model.file().getParentFile() : null);
+        // Start in the folder last used to open or save, else the current file's folder, else the default.
+        File dir = config.lastDirectory();
+        if (dir == null && model.file() != null) {
+            dir = model.file().getParentFile();
+        }
+        JFileChooser chooser = new JFileChooser(dir);
         chooser.setFileFilter(new FileNameExtensionFilter("Shift light effects (*.json)", "json"));
         return chooser;
     }
@@ -295,6 +301,7 @@ public class Shiftlight extends JFrame {
         File f = chooser.getSelectedFile();
         try {
             model.setProject(ProjectIO.load(f.toPath()), f);
+            config.setLastDirectory(f.getAbsoluteFile().getParentFile());
             updateTitle();
             status.setText("Opened " + f.getName());
         } catch (IOException e) {
@@ -309,6 +316,7 @@ public class Shiftlight extends JFrame {
         }
         try {
             ProjectIO.save(model.project(), model.file().toPath());
+            config.setLastDirectory(model.file().getAbsoluteFile().getParentFile());
             model.setDirty(false);
             status.setText("Saved " + model.file().getName());
             return true;
