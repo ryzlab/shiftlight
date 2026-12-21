@@ -158,6 +158,7 @@ void simulate(SimulationKind kind, long value) {
 }
 
 void startWelcome();
+void showNow();
 
 void handleLine(char* text) {
   JsonDocument doc;
@@ -191,10 +192,12 @@ void handleLine(char* text) {
   } else if (strcmp(cmd, "rpm") == 0) {
     long rpm = doc["rpm"] | -1L;
     simulate(SIM_RPM, rpm > MAX_RPM ? MAX_RPM : rpm);
+    showNow();
     replyOk();
   } else if (strcmp(cmd, "time") == 0) {
     long ms = doc["ms"] | -1L;
     simulate(SIM_WELCOME, ms > MAX_WELCOME_MS ? MAX_WELCOME_MS : ms);
+    showNow();
     replyOk();
   } else if (strcmp(cmd, "play") == 0) {
     simulation = SIM_NONE;
@@ -271,6 +274,28 @@ void setup() {
   Serial.println(F("{\"ready\":true}"));
 }
 
+// Renders a frame and shows it unless serial traffic is going on.
+void frame(unsigned long now, bool serialIdle) {
+  lastFrameAt = now;
+  if (renderFrame(now)) {
+    showPending = true;
+  }
+  if (showPending && serialIdle && !effects.isProgramming()) {
+    strip.show();
+    showPending = false;
+  }
+}
+
+// Shows a simulated RPM or welcome time right away, while handling the
+// command. Called before the reply is sent: the desktop app sends nothing
+// while it waits for the reply, so updating the strip cannot drop serial
+// bytes now. Waiting for the next 10 ms frame instead made the LEDs lag on
+// boards with native USB (Nano R4), whose fast replies leave almost no idle
+// time between commands while the slider is dragged.
+void showNow() {
+  frame(millis(), true);
+}
+
 void loop() {
   readSerial();
   if (canOk) {
@@ -279,14 +304,7 @@ void loop() {
 
   unsigned long now = millis();
   if (now - lastFrameAt >= FRAME_MS) {
-    lastFrameAt = now;
-    if (renderFrame(now)) {
-      showPending = true;
-    }
     bool serialBusy = commandPending && now - lastSerialByteAt < SERIAL_QUIET_MS;
-    if (showPending && !serialBusy && !effects.isProgramming()) {
-      strip.show();
-      showPending = false;
-    }
+    frame(now, !serialBusy);
   }
 }
