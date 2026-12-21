@@ -15,7 +15,7 @@ kicad/     PCB
 ```
 cd java
 ./gradlew run                 # start the application
-./gradlew jar                 # build/libs/shiftlight-2.1.0.jar (runs with java -jar)
+./gradlew jar                 # build/libs/shiftlight-2.2.0.jar (runs with java -jar)
 ./gradlew test
 ./gradlew jpackage            # desktop app with bundled Java runtime, see below
 ```
