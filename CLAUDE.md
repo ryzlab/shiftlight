@@ -10,7 +10,7 @@ Desktop app (run from `java/`, Gradle wrapper, Java 17 target):
 
 ```
 ./gradlew run                                   # start the app
-./gradlew jar                                   # fat jar: build/libs/shiftlight-2.4.0.jar
+./gradlew jar                                   # fat jar: build/libs/shiftlight-2.5.0.jar
 ./gradlew test                                  # all tests
 ./gradlew test --tests 'se.ryz.shiftlight.EffectTest.blinksWithInterpolatedInterval'   # one test
 ./gradlew jpackage                              # app with bundled runtime: build/jpackage/ (-PinstallerType=dmg|pkg|deb|rpm|msi|exe)
