@@ -26,6 +26,8 @@ import java.util.function.Consumer;
  * {"cmd":"rpm","rpm":4500}                          -> {"ok":true}   (simulated RPM for 2 s, -1 = stop)
  * {"cmd":"time","ms":1200}                          -> {"ok":true}   (show the welcome pattern at 1.2 s for 2 s)
  * {"cmd":"play"}                                    -> {"ok":true}   (play the welcome pattern now)
+ * {"cmd":"stats"}  -> {"ok":true,"can":true,"requests":42,"answers":42,"failed":0,"rpm":3150}
+ *                     (RPM requests to the car in the last second; rpm is the last answer, -1 = none)
  * </pre>
  * "leds" in an effect is a hex bit mask: bit n is LED n+1. The shift light effects are sent first,
  * then the welcome effects, whose "rpm" pair holds start and end time in ms.
@@ -198,6 +200,32 @@ public class ArduinoLink implements Closeable {
         JsonObject o = command("time");
         o.addProperty("ms", ms);
         send(o, 1000);
+    }
+
+    /** Requests sent to the car and answers received in the last second; see {@link #describeCarStats}. */
+    public JsonObject carStats() throws IOException {
+        return send(command("stats"), 700);
+    }
+
+    /** Text for the Car readout, from the answer to "stats". */
+    public static String describeCarStats(JsonObject stats) {
+        if (!stats.has("can") || !stats.get("can").getAsBoolean()) {
+            return "Car: CAN board not found";
+        }
+        int requests = stats.get("requests").getAsInt();
+        int answers = stats.get("answers").getAsInt();
+        int failed = stats.has("failed") ? stats.get("failed").getAsInt() : 0;
+        int rpm = stats.get("rpm").getAsInt();
+        StringBuilder text = new StringBuilder("Car: " + requests + " requests/s · " + answers + " answers/s");
+        if (failed > 0) {
+            text.append(" · ").append(failed).append(" not sent (CAN bus not connected?)");
+        }
+        if (requests > 0 && answers == 0) {
+            text.append(" · no answer from the car");
+        } else if (answers > 0 && rpm >= 0) {
+            text.append(" · ").append(rpm).append(" rpm");
+        }
+        return text.toString();
     }
 
     /** Plays the stored welcome pattern, as at power on. */

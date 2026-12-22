@@ -7,6 +7,9 @@ RPMReader::RPMReader(byte csPin, byte intPin) : CAN(csPin), intPin(intPin) {
   lastRequest = 0;
   lastResponse = 0;
   answered = false;
+  statsStart = 0;
+  requestCount = answerCount = failedCount = 0;
+  requestRate = answerRate = failedRate = 0;
 }
 
 bool RPMReader::init() {
@@ -26,7 +29,11 @@ bool RPMReader::init() {
 void RPMReader::requestRPM() {
   // Mode 01, PID 0C = RPM
   byte txData[8] = {0x02, 0x01, 0x0C, 0, 0, 0, 0, 0};
-  CAN.sendMsgBuf(0x7DF, 0, 8, txData);
+  if (CAN.sendMsgBuf(0x7DF, 0, 8, txData) == CAN_OK) {
+    requestCount++;
+  } else {
+    failedCount++;
+  }
 }
 
 int RPMReader::getCurrentRpm() {
@@ -37,6 +44,19 @@ int RPMReader::getCurrentRpm() {
 }
 
 void RPMReader::loop() {
+  unsigned long statsNow = millis();
+  if (statsNow - statsStart >= 1000) {
+    requestRate = requestCount;
+    answerRate = answerCount;
+    failedRate = failedCount;
+    requestCount = answerCount = failedCount = 0;
+    statsStart += 1000;
+    if (statsNow - statsStart >= 1000) {
+      // loop() was not called for a while: start counting afresh.
+      statsStart = statsNow;
+    }
+  }
+
   // Handle incoming CAN frames
   if (canMsgReceived) {
     canMsgReceived = false;
@@ -55,6 +75,7 @@ void RPMReader::loop() {
             currentRpm = rpm;
             lastResponse = millis();
             answered = true;
+            answerCount++;
             estimator.add(rpm, micros());
           }
         }

@@ -66,6 +66,19 @@ void replyError(const __FlashStringHelper* message) {
   Serial.println(F("\"}"));
 }
 
+// Polling statistics for the desktop app's Car readout.
+void replyStats() {
+  JsonDocument doc;
+  doc["ok"] = true;
+  doc["can"] = canOk;
+  doc["requests"] = rpmReader.requestsPerSecond();
+  doc["answers"] = rpmReader.answersPerSecond();
+  doc["failed"] = rpmReader.failedPerSecond();
+  doc["rpm"] = rpmReader.lastReading();
+  serializeJson(doc, Serial);
+  Serial.println();
+}
+
 void replyHello() {
   JsonDocument doc;
   doc["ok"] = true;
@@ -173,6 +186,8 @@ void handleLine(char* text) {
 
   if (strcmp(cmd, "hello") == 0) {
     replyHello();
+  } else if (strcmp(cmd, "stats") == 0) {
+    replyStats();
   } else if (strcmp(cmd, "begin") == 0) {
     long leds = doc["leds"] | -1L;
     long count = doc["effects"] | -1L;

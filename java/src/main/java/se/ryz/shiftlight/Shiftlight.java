@@ -6,6 +6,7 @@ import javax.swing.BorderFactory;
 import javax.swing.ButtonGroup;
 import javax.swing.ImageIcon;
 import javax.swing.JButton;
+import javax.swing.JCheckBox;
 import javax.swing.JComponent;
 import javax.swing.JFileChooser;
 import javax.swing.JFrame;
@@ -58,6 +59,9 @@ public class Shiftlight extends JFrame {
     private final JMenuItem undoItem = new JMenuItem("Undo");
     private final JMenuItem redoItem = new JMenuItem("Redo");
     private final JLabel status = new JLabel(" ");
+    private final JCheckBox carStatsBox = new JCheckBox("Car");
+    private final JLabel carStats = new JLabel();
+    private final AtomicBoolean carStatsQueued = new AtomicBoolean();
     private final SimulatorPanel simulator = new SimulatorPanel(model);
 
     /** All serial communication runs on this thread, one operation at a time. */
@@ -119,6 +123,20 @@ public class Shiftlight extends JFrame {
         JPanel statusBar = new JPanel(new BorderLayout());
         statusBar.setBorder(BorderFactory.createEmptyBorder(2, 8, 2, 8));
         statusBar.add(status, BorderLayout.CENTER);
+        JPanel carPanel = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
+        carStatsBox.setToolTipText("<html>Show how often the Arduino asks the car for RPM and how often the car answers,"
+                + "<br>updated every second. Connects to the Arduino (an Uno restarts when connected).</html>");
+        carStatsBox.addActionListener(e -> {
+            if (carStatsBox.isSelected()) {
+                carStats.setText("Car: connecting…");
+                queueCarStats();
+            } else {
+                carStats.setText("");
+            }
+        });
+        carPanel.add(carStats);
+        carPanel.add(carStatsBox);
+        statusBar.add(carPanel, BorderLayout.EAST);
         add(statusBar, BorderLayout.SOUTH);
 
         model.addListener(new AppModel.Listener() {
@@ -155,6 +173,11 @@ public class Shiftlight extends JFrame {
         new Timer(1000, e -> {
             if (simulator.liveCheckBox().isSelected()) {
                 queueRpmSend();
+            }
+        }).start();
+        new Timer(1000, e -> {
+            if (carStatsBox.isSelected()) {
+                queueCarStats();
             }
         }).start();
         portBox.addActionListener(e -> serialThread.submit(this::closeLink));
@@ -516,6 +539,41 @@ public class Shiftlight extends JFrame {
                 setStatus("Live preview stopped: " + e.getMessage());
                 SwingUtilities.invokeLater(() -> simulator.liveCheckBox().setSelected(false));
             }
+        });
+    }
+
+    /** Asks the Arduino for its RPM polling statistics and shows them; at most one request waiting. */
+    private void queueCarStats() {
+        String path = portBox.getSelectedPortPath();
+        if (!carStatsQueued.compareAndSet(false, true)) {
+            return;
+        }
+        serialThread.submit(() -> {
+            carStatsQueued.set(false);
+            String text;
+            boolean stop = false;
+            try {
+                text = ArduinoLink.describeCarStats(link(path).carStats());
+            } catch (IOException e) {
+                stop = true;
+                if (e.getMessage() != null && e.getMessage().contains("unknown cmd")) {
+                    text = "Car: upload the new firmware to see this";
+                } else {
+                    closeLink();
+                    text = "Car: " + e.getMessage();
+                }
+            }
+            String shown = text;
+            boolean uncheck = stop;
+            SwingUtilities.invokeLater(() -> {
+                if (!carStatsBox.isSelected()) {
+                    return;  // switched off while the request was on its way
+                }
+                carStats.setText(shown);
+                if (uncheck) {
+                    carStatsBox.setSelected(false);
+                }
+            });
         });
     }
 

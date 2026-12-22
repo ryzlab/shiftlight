@@ -57,6 +57,10 @@ except that the axis is time instead of RPM:
 * In the simulator, **Play** plays the pattern once from the start. **Show on Arduino** shows the
   slider position on the real LEDs.
 * **Arduino → Play welcome pattern** plays the stored pattern on the Arduino without restarting it.
+* **Car** (bottom right) shows, once a second, how many RPM requests the Arduino sent to the car in
+  the last second, how many the car answered, and the last RPM it reported. "No answer from the car"
+  or requests "not sent" point at the CAN wiring, speed or crystal setting. Ticking it connects to
+  the Arduino, which restarts an Uno (not a Nano R4).
 
 **File** menu: New, Open, Save and Save As. Files are JSON. The open and save dialogs start in the
 folder last used, and at start the application opens the file last opened or saved (a new
@@ -156,6 +160,7 @@ are ignored. At startup the firmware prints `{"ready":true}`.
 | `{"cmd":"rpm","rpm":4500}` | Simulated RPM for 2 s (live preview); `-1` returns to normal |
 | `{"cmd":"time","ms":1200}` | Show the welcome pattern at this time for 2 s (live preview); `-1` returns to normal |
 | `{"cmd":"play"}` | Play the stored welcome pattern now |
+| `{"cmd":"stats"}` | RPM polling in the last second: `{"ok":true,"can":true,"requests":42,"answers":42,"failed":0,"rpm":3150}` (`failed`: requests the CAN controller could not send; `rpm`: last answer, -1 = none) |
 
 Before each command the desktop application sends a single newline and waits briefly. Updating the
 LED strip blocks interrupts and can drop serial bytes, so the firmware pauses LED updates from that

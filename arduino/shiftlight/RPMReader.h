@@ -15,6 +15,11 @@ class RPMReader {
     unsigned long lastResponse;
     bool answered;  // an RPM response arrived since the last request
     RpmEstimator estimator;
+    // Requests and answers counted in the current second, and the totals of the
+    // last full second, for the desktop app's "stats" command.
+    unsigned long statsStart;
+    uint16_t requestCount, answerCount, failedCount;
+    uint16_t requestRate, answerRate, failedRate;
     // A new request is sent as soon as the previous one is answered, but no
     // more often than this, to keep the load on the car's CAN bus down.
     static const unsigned long MIN_REQUEST_INTERVAL_MS = 20;
@@ -34,6 +39,14 @@ class RPMReader {
     int getCurrentRpm();
     // Call this to update the RPM from CAN-bus
     void loop();
+    // The latest RPM answer from the car, not extrapolated; -1 until the first one.
+    int lastReading() const { return currentRpm; }
+    // Counts over the last full second: requests sent to the car, RPM answers
+    // received, and requests the CAN controller could not send (nobody on the
+    // bus acknowledged them, e.g. CAN-H/CAN-L not connected or the wrong speed).
+    uint16_t requestsPerSecond() const { return requestRate; }
+    uint16_t answersPerSecond() const { return answerRate; }
+    uint16_t failedPerSecond() const { return failedRate; }
 
   private:
     static void MCP_ISR();
