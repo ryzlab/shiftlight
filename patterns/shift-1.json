@@ -61,7 +61,7 @@
         1
       ],
       "startRpm": 0,
-      "endRpm": 650,
+      "endRpm": 300,
       "startColor": "#00C800",
       "endColor": "#00FF00",
       "pattern": "solid",
@@ -72,8 +72,8 @@
       "leds": [
         2
       ],
-      "startRpm": 600,
-      "endRpm": 1300,
+      "startRpm": 300,
+      "endRpm": 600,
       "startColor": "#00C800",
       "endColor": "#00FF00",
       "pattern": "solid",
@@ -84,8 +84,8 @@
       "leds": [
         3
       ],
-      "startRpm": 1200,
-      "endRpm": 1900,
+      "startRpm": 600,
+      "endRpm": 900,
       "startColor": "#00C800",
       "endColor": "#00FF00",
       "pattern": "solid",
@@ -96,8 +96,8 @@
       "leds": [
         4
       ],
-      "startRpm": 1850,
-      "endRpm": 2550,
+      "startRpm": 900,
+      "endRpm": 1200,
       "startColor": "#00C800",
       "endColor": "#00FF00",
       "pattern": "solid",
@@ -108,8 +108,8 @@
       "leds": [
         5
       ],
-      "startRpm": 2550,
-      "endRpm": 3250,
+      "startRpm": 1200,
+      "endRpm": 1500,
       "startColor": "#00C800",
       "endColor": "#00FF00",
       "pattern": "solid",
@@ -120,8 +120,8 @@
       "leds": [
         6
       ],
-      "startRpm": 3100,
-      "endRpm": 3800,
+      "startRpm": 1500,
+      "endRpm": 1800,
       "startColor": "#00C800",
       "endColor": "#00FF00",
       "pattern": "solid",
@@ -132,8 +132,8 @@
       "leds": [
         7
       ],
-      "startRpm": 3700,
-      "endRpm": 4400,
+      "startRpm": 1800,
+      "endRpm": 2100,
       "startColor": "#00C800",
       "endColor": "#00FF00",
       "pattern": "solid",
@@ -144,8 +144,8 @@
       "leds": [
         8
       ],
-      "startRpm": 4400,
-      "endRpm": 5100,
+      "startRpm": 2100,
+      "endRpm": 2400,
       "startColor": "#00C800",
       "endColor": "#00FF00",
       "pattern": "solid",
@@ -156,8 +156,8 @@
       "leds": [
         9
       ],
-      "startRpm": 5050,
-      "endRpm": 5750,
+      "startRpm": 2400,
+      "endRpm": 2700,
       "startColor": "#00C800",
       "endColor": "#00FF00",
       "pattern": "solid",
@@ -168,8 +168,8 @@
       "leds": [
         10
       ],
-      "startRpm": 5700,
-      "endRpm": 6400,
+      "startRpm": 2700,
+      "endRpm": 3000,
       "startColor": "#00C800",
       "endColor": "#00FF00",
       "pattern": "solid",
@@ -180,8 +180,8 @@
       "leds": [
         11
       ],
-      "startRpm": 6350,
-      "endRpm": 7050,
+      "startRpm": 3000,
+      "endRpm": 3300,
       "startColor": "#00C800",
       "endColor": "#00FF00",
       "pattern": "solid",
@@ -192,8 +192,8 @@
       "leds": [
         12
       ],
-      "startRpm": 7050,
-      "endRpm": 7750,
+      "startRpm": 3300,
+      "endRpm": 3600,
       "startColor": "#00C800",
       "endColor": "#00FF00",
       "pattern": "solid",
@@ -204,25 +204,32 @@
       "leds": [
         13
       ],
-      "startRpm": 7650,
-      "endRpm": 8350,
+      "startRpm": 3600,
+      "endRpm": 9999,
       "startColor": "#00C800",
-      "endColor": "#00FF00",
+      "endColor": "#FF0033",
       "pattern": "solid",
       "startInterval": 1000,
       "endInterval": 100
     }
   ],
   "welcome": {
-    "durationMs": 700,
+    "durationMs": 1400,
     "effects": [
       {
         "leds": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
           8
         ],
         "startMs": 0,
         "endMs": 400,
-        "startColor": "#0000FF",
+        "startColor": "#000000",
         "endColor": "#FF0000",
         "pattern": "solid",
         "startInterval": 1000,
@@ -230,11 +237,60 @@
       },
       {
         "leds": [
-          7
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8
         ],
         "startMs": 400,
-        "endMs": 700,
-        "startColor": "#0000FF",
+        "endMs": 1400,
+        "startColor": "#FF0000",
+        "endColor": "#FF0000",
+        "pattern": "solid",
+        "startInterval": 1000,
+        "endInterval": 100
+      },
+      {
+        "leds": [
+          9,
+          10,
+          11,
+          12
+        ],
+        "startMs": 400,
+        "endMs": 900,
+        "startColor": "#000000",
+        "endColor": "#FF0000",
+        "pattern": "solid",
+        "startInterval": 1000,
+        "endInterval": 100
+      },
+      {
+        "leds": [
+          9,
+          10,
+          11,
+          12
+        ],
+        "startMs": 900,
+        "endMs": 1400,
+        "startColor": "#FF0000",
+        "endColor": "#FF0000",
+        "pattern": "solid",
+        "startInterval": 1000,
+        "endInterval": 100
+      },
+      {
+        "leds": [
+          13
+        ],
+        "startMs": 900,
+        "endMs": 1400,
+        "startColor": "#000000",
         "endColor": "#FF0000",
         "pattern": "solid",
         "startInterval": 1000,
