@@ -1,7 +1,7 @@
 # Third-party notices
 
-Shiftlight is MIT licensed (see `LICENSE`). It uses the following third-party software, which
-keeps its own license.
+Shiftlight (https://github.com/ryzlab/shiftlight) is MIT licensed (see `LICENSE`). It uses the
+following third-party software, which keeps its own license.
 
 ## Bundled in the desktop application
 

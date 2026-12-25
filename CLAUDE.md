@@ -33,7 +33,7 @@ c++ -std=c++11 -Wall -Iarduino/shiftlight arduino/test/rpm_estimator_test.cpp -o
 
 Required Arduino libraries: Adafruit NeoPixel, ArduinoJson 7.x (v7 API: `JsonDocument`), mcp_can. `arduino/poll.ino` is a standalone CAN test sketch, not part of the firmware.
 
-Licensed MIT (`LICENSE`). Every source file (Java, Arduino, Gradle, OpenSCAD) starts with `// Copyright (c) 2025-2026 ryzlab` and `// SPDX-License-Identifier: MIT`; give new source files the same two lines. `THIRD-PARTY-NOTICES.md` lists every bundled and firmware library with version, copyright and license; update it when a dependency is added or upgraded. The `jar` task packs it, `LICENSE` and `java/packaging/licenses/Apache-2.0.txt` into `META-INF/` and drops the dependencies' own `META-INF/LICENSE*`/`NOTICE*`, which would otherwise collide.
+Licensed MIT (`LICENSE`). Every source file (Java, Arduino, Gradle, OpenSCAD) starts with `// Copyright (c) 2025-2026 ryzlab (https://github.com/ryzlab/shiftlight)` and `// SPDX-License-Identifier: MIT`; give new source files the same two lines. `THIRD-PARTY-NOTICES.md` lists every bundled and firmware library with version, copyright and license; update it when a dependency is added or upgraded. The `jar` task packs it, `LICENSE` and `java/packaging/licenses/Apache-2.0.txt` into `META-INF/` and drops the dependencies' own `META-INF/LICENSE*`/`NOTICE*`, which would otherwise collide.
 
 ## Architecture
 

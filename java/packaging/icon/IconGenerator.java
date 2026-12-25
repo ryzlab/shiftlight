@@ -1,4 +1,4 @@
-// Copyright (c) 2025-2026 ryzlab
+// Copyright (c) 2025-2026 ryzlab (https://github.com/ryzlab/shiftlight)
 // SPDX-License-Identifier: MIT
 
 import javax.imageio.ImageIO;

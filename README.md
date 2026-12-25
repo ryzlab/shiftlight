@@ -235,7 +235,7 @@ newline until the command has been handled (at most 100 ms if no command follows
 
 ## License
 
-MIT, see [LICENSE](LICENSE). Copyright (c) 2025-2026 ryzlab.
+MIT, see [LICENSE](LICENSE). Copyright (c) 2025-2026 ryzlab (https://github.com/ryzlab/shiftlight).
 
 The firmware uses Adafruit NeoPixel and mcp_can (LGPL-3.0) and ArduinoJson (MIT); the desktop
 application bundles Gson and FlatLaf (Apache-2.0) and jSerialComm (Apache-2.0 or LGPL-3.0). They keep

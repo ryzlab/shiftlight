@@ -1,4 +1,4 @@
-// Copyright (c) 2025-2026 ryzlab
+// Copyright (c) 2025-2026 ryzlab (https://github.com/ryzlab/shiftlight)
 // SPDX-License-Identifier: MIT
 
 // Host test for RpmEstimator (runs on a computer, not on the Arduino).
