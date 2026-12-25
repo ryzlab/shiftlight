@@ -133,9 +133,20 @@ welcome pattern.
 Pins: LED data on D4, MCP2515 CS on D10 and INT on D2 (see the top of `shiftlight.ino`). The CAN
 bus runs at 500 kbit/s and RPM is requested with OBD-II PID 0x0C. A new request goes out as soon as
 the car answers the previous one, at most every 20 ms (50 times a second); without an answer it is
-repeated after 100 ms. Between readings the firmware estimates the RPM from its recent rate of
+repeated after 100 ms.
+
+The first request goes to all control units (CAN ID 0x7DF). Several may answer, with slightly
+different values: in a Toyota hybrid four units do, three of them in 32 RPM steps, and mixing them
+made the LEDs flicker. The firmware therefore uses one unit: the engine (answer ID 0x7E8), or if it
+does not answer within a second, the first unit that did. From then on it asks that unit alone
+(answer ID − 8, e.g. 0x7E0), and goes back to asking all units, still using only the chosen one, if
+it gets no answer that way. When the chosen unit is silent for a second (ignition off), it chooses
+again. The **Car** readout shows the unit used, e.g. `1312 rpm from 7E8`.
+
+Between readings the firmware estimates the RPM from its recent rate of
 change, so the LEDs move smoothly and climbing RPM shows up sooner; it extrapolates at most 100 ms
-past the last reading. If no CAN controller answers, the firmware still starts, so it can be
+past the last reading, ignores readings only a few ms apart and needs readings spanning at least 15 ms
+for a rate. If no CAN controller answers, the firmware still starts, so it can be
 programmed and tested on the bench.
 
 Limits: 64 LEDs and a welcome pattern of up to 5 s. The number of effects, shift light and welcome
@@ -174,7 +185,7 @@ are ignored. At startup the firmware prints `{"ready":true}`.
 | `{"cmd":"time","ms":1200}` | Show the welcome pattern at this time for 2 s (live preview); `-1` returns to normal |
 | `{"cmd":"play"}` | Play the stored welcome pattern now |
 | `{"cmd":"log","on":true}` | Start or renew RPM recording (it stops by itself 3 s after the last renewal; `"on":false` stops it). The reply's `dropped` counts lines skipped because the serial buffer was full. While on, the firmware sends `{"r":[micros,canId,rpm]}` for every answer from the car and `{"f":[micros,rpm]}` when the RPM used for the LEDs changes |
-| `{"cmd":"stats"}` | RPM polling in the last second: `{"ok":true,"can":true,"requests":42,"answers":42,"failed":0,"rpm":3150}` (`failed`: requests the CAN controller could not send; `rpm`: last answer, -1 = none) |
+| `{"cmd":"stats"}` | RPM polling in the last second: `{"ok":true,"can":true,"requests":42,"answers":42,"failed":0,"rpm":3150,"source":2024,"direct":true}` (`answers` counts every unit that answered; `failed`: requests the CAN controller could not send; `rpm`: last answer used, -1 = none; `source`: CAN ID of the unit used, 0 = none yet; `direct`: requests go to it alone) |
 
 Before each command the desktop application sends a single newline and waits briefly. Updating the
 LED strip blocks interrupts and can drop serial bytes, so the firmware pauses LED updates from that

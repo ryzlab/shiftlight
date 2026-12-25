@@ -26,8 +26,9 @@ import java.util.function.Consumer;
  * {"cmd":"rpm","rpm":4500}                          -> {"ok":true}   (simulated RPM for 2 s, -1 = stop)
  * {"cmd":"time","ms":1200}                          -> {"ok":true}   (show the welcome pattern at 1.2 s for 2 s)
  * {"cmd":"play"}                                    -> {"ok":true}   (play the welcome pattern now)
- * {"cmd":"stats"}  -> {"ok":true,"can":true,"requests":42,"answers":42,"failed":0,"rpm":3150}
- *                     (RPM requests to the car in the last second; rpm is the last answer, -1 = none)
+ * {"cmd":"stats"}  -> {"ok":true,"can":true,"requests":42,"answers":42,"failed":0,"rpm":3150,"source":2024,"direct":true}
+ *                     (RPM requests to the car in the last second; rpm is the last answer used, -1 = none;
+ *                      source the CAN ID of the control unit used, 0 = none yet; direct: asked alone)
  * {"cmd":"log","on":true}                           -> {"ok":true,"dropped":0}
  *     (RPM recording, renewed at least every 3 s: the firmware then sends {"r":[micros,canId,rpm]}
  *      for every answer from the car and {"f":[micros,rpm]} when the RPM used for the LEDs changes;
@@ -242,6 +243,14 @@ public class ArduinoLink implements Closeable {
             text.append(" · no answer from the car");
         } else if (answers > 0 && rpm >= 0) {
             text.append(" · ").append(rpm).append(" rpm");
+            long source = stats.has("source") ? stats.get("source").getAsLong() : 0;
+            if (source > 0) {
+                // The control unit whose answers are used; others may answer a broadcast request too.
+                text.append(" from ").append(Long.toHexString(source).toUpperCase(java.util.Locale.ROOT));
+                if (stats.has("direct") && !stats.get("direct").getAsBoolean()) {
+                    text.append(" (asking all units)");
+                }
+            }
         }
         return text.toString();
     }

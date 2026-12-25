@@ -36,4 +36,12 @@ class CarStatsTest {
         assertEquals("Car: CAN board not found",
                 describe("{\"ok\":true,\"can\":false,\"requests\":0,\"answers\":0,\"failed\":0,\"rpm\":-1}"));
     }
+
+    @Test
+    void showsControlUnitUsed() {
+        assertEquals("Car: 50 requests/s · 50 answers/s · 1312 rpm from 7E8",
+                describe("{\"ok\":true,\"can\":true,\"requests\":50,\"answers\":50,\"failed\":0,\"rpm\":1312,\"source\":2024,\"direct\":true}"));
+        assertEquals("Car: 48 requests/s · 192 answers/s · 1312 rpm from 7EB (asking all units)",
+                describe("{\"ok\":true,\"can\":true,\"requests\":48,\"answers\":192,\"failed\":0,\"rpm\":1312,\"source\":2027,\"direct\":false}"));
+    }
 }

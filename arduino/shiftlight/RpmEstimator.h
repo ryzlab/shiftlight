@@ -11,6 +11,10 @@
 // noise. Extrapolation stops MAX_EXTRAPOLATION_US after the newest reading, so
 // the estimate cannot run away when the car stops answering.
 //
+// A rate over a very short time is mostly noise: a reading that arrives less
+// than MIN_READING_GAP_US after the previous one replaces it, and readings
+// spanning less than MIN_SPAN_US give no rate at all.
+//
 // Kept free of Arduino and CAN code so it can be tested on a computer.
 class RpmEstimator {
   public:
@@ -19,6 +23,10 @@ class RpmEstimator {
     static const uint32_t MAX_EXTRAPOLATION_US = 100000UL;
     // Readings spread over longer than this are too old to give a rate.
     static const uint32_t MAX_HISTORY_SPAN_US = 500000UL;
+    // Readings closer together than this count as one (the later one wins).
+    static const uint32_t MIN_READING_GAP_US = 5000UL;
+    // Readings spanning less than this are too close together to give a rate.
+    static const uint32_t MIN_SPAN_US = 15000UL;
     // Highest RPM an OBD-II reading can express (65535 / 4).
     static const int32_t MAX_RPM = 16383;
 
@@ -32,6 +40,14 @@ class RpmEstimator {
 
     // Adds a reading taken at time nowUs (from micros()). rpm is 0..16383.
     void add(int rpm, uint32_t nowUs) {
+      if (count > 0) {
+        uint8_t newest = (next + HISTORY - 1) % HISTORY;
+        if (nowUs - times[newest] < MIN_READING_GAP_US) {
+          times[newest] = nowUs;
+          rpms[newest] = (int16_t)rpm;
+          return;
+        }
+      }
       times[next] = nowUs;
       rpms[next] = (int16_t)rpm;
       next = (next + 1) % HISTORY;
@@ -53,7 +69,7 @@ class RpmEstimator {
       }
       uint8_t oldest = (next + HISTORY - count) % HISTORY;
       uint32_t span = times[newest] - times[oldest];
-      if (span == 0 || span > MAX_HISTORY_SPAN_US) {
+      if (span < MIN_SPAN_US || span > MAX_HISTORY_SPAN_US) {
         return latest;
       }
       uint32_t age = nowUs - times[newest];

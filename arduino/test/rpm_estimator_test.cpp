@@ -37,11 +37,21 @@ int main() {
   CHECK("across micros() wrap", w.estimate(t0 + 80000u, -1), 6320);
   // overflow bound: biggest difference, max age
   RpmEstimator o;
-  o.add(0, 0); o.add(16383, 1);   // span 1 us
-  CHECK("clamped at max", o.estimate(1 + 100000, -1), 16383);
+  o.add(0, 0); o.add(16383, 30000);   // shortest span with a rate would be 15 ms
+  CHECK("clamped at max", o.estimate(30000 + 100000, -1), 16383);
   RpmEstimator d;
-  d.add(16383, 0); d.add(0, 1);
-  CHECK("clamped at 0", d.estimate(1 + 100000, -1), 0);
+  d.add(16383, 0); d.add(0, 30000);
+  CHECK("clamped at 0", d.estimate(30000 + 100000, -1), 0);
+  // several answers within a few ms (as from several control units) count as one reading
+  RpmEstimator b;
+  b.add(1312, 0); b.add(1312, 500); b.add(1280, 2900); b.add(1321, 3200);
+  CHECK("burst merged -> no rate, latest value", b.estimate(23200, -1), 1321);
+  b.add(1312, 21000); b.add(1320, 41000);
+  CHECK("after burst: rate from 3200..41000 only", b.estimate(51000, -1), 1320 + (1320-1321)*10000/37800);
+  // readings 10 ms apart are too close to give a rate
+  RpmEstimator c;
+  c.add(1000, 0); c.add(1100, 10000);
+  CHECK("span under 15 ms -> latest", c.estimate(20000, -1), 1100);
   // reset
   e.reset();
   CHECK("reset -> fallback", e.estimate(0, 77), 77);

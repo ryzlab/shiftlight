@@ -95,6 +95,8 @@ void replyStats() {
   doc["answers"] = rpmReader.answersPerSecond();
   doc["failed"] = rpmReader.failedPerSecond();
   doc["rpm"] = rpmReader.lastReading();
+  doc["source"] = rpmReader.sourceCanId();   // control unit used, 0 = none yet
+  doc["direct"] = rpmReader.directRequests();
   serializeJson(doc, Serial);
   Serial.println();
 }

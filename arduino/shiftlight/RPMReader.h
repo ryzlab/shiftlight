@@ -14,6 +14,17 @@ class RPMReader {
     unsigned long lastRequest;
     unsigned long lastResponse;
     bool answered;  // an RPM response arrived since the last request
+    // Several control units may answer the broadcast request, with slightly
+    // different values (a Toyota hybrid: four, three of them in 32 RPM steps).
+    // Only one of them is used: the engine (ENGINE_ID) if it answers, else the
+    // first that answered. 0 = none chosen yet.
+    unsigned long sourceId;
+    unsigned long sourceSince;  // when a unit other than the engine was chosen
+    // Once chosen, the request goes to that unit only (its request ID is the
+    // answer ID - 8), so the others stay quiet. If it does not answer that way,
+    // requests go back to all units, still using only the chosen one.
+    bool direct;
+    bool directFailed;
     RpmEstimator estimator;
     // Requests and answers counted in the current second, and the totals of the
     // last full second, for the desktop app's "stats" command.
@@ -28,6 +39,13 @@ class RPMReader {
     static const unsigned long RETRY_INTERVAL_MS = 100;
     // No answer for this long (ignition off): report 0 RPM.
     static const unsigned long RESPONSE_TIMEOUT_MS = 1000;
+    // The engine's answer ID on 11-bit OBD-II.
+    static const unsigned long ENGINE_ID = 0x7E8;
+    static const unsigned long BROADCAST_ID = 0x7DF;
+    // Other units answering are only chosen after waiting this long for the engine.
+    static const unsigned long ENGINE_WAIT_MS = 1000;
+    // A unit asked directly that stays silent this long is asked via broadcast again.
+    static const unsigned long DIRECT_TIMEOUT_MS = 300;
 
   public:
     // Creates an instance of RPMReader
@@ -48,6 +66,10 @@ class RPMReader {
     uint16_t requestsPerSecond() const { return requestRate; }
     uint16_t answersPerSecond() const { return answerRate; }
     uint16_t failedPerSecond() const { return failedRate; }
+    // The CAN ID of the control unit whose answers are used (0 = none yet),
+    // and whether requests go to it alone.
+    unsigned long sourceCanId() const { return sourceId; }
+    bool directRequests() const { return direct; }
     // Called for every RPM answer, with the CAN ID of the control unit that
     // sent it and the micros() time it was handled (for RPM recording).
     void setReadingListener(void (*listener)(unsigned long canId, int rpm, unsigned long micros)) {
@@ -57,6 +79,8 @@ class RPMReader {
   private:
     static void MCP_ISR();
     void requestRPM();
+    void handleAnswer(unsigned long canId, int rpm);
+    void forgetSource();
 };
 
 #endif

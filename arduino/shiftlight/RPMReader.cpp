@@ -11,6 +11,14 @@ RPMReader::RPMReader(byte csPin, byte intPin) : CAN(csPin), intPin(intPin) {
   requestCount = answerCount = failedCount = 0;
   requestRate = answerRate = failedRate = 0;
   readingListener = nullptr;
+  forgetSource();
+}
+
+void RPMReader::forgetSource() {
+  sourceId = 0;
+  sourceSince = 0;
+  direct = false;
+  directFailed = false;
 }
 
 bool RPMReader::init() {
@@ -30,7 +38,8 @@ bool RPMReader::init() {
 void RPMReader::requestRPM() {
   // Mode 01, PID 0C = RPM
   byte txData[8] = {0x02, 0x01, 0x0C, 0, 0, 0, 0, 0};
-  if (CAN.sendMsgBuf(0x7DF, 0, 8, txData) == CAN_OK) {
+  unsigned long id = direct ? sourceId - 8 : BROADCAST_ID;
+  if (CAN.sendMsgBuf(id, 0, 8, txData) == CAN_OK) {
     requestCount++;
   } else {
     failedCount++;
@@ -72,16 +81,7 @@ void RPMReader::loop() {
         // Filter for RPM responses
         if (rxId >= 0x7E8 && rxId <= 0x7EF) {
           if (len >= 5 && buf[1] == 0x41 && buf[2] == 0x0C) {
-            int rpm = ((buf[3] * 256) + buf[4]) / 4;
-            currentRpm = rpm;
-            lastResponse = millis();
-            answered = true;
-            answerCount++;
-            unsigned long us = micros();
-            estimator.add(rpm, us);
-            if (readingListener != nullptr) {
-              readingListener(rxId & 0x1FFFFFFFUL, rpm, us);
-            }
+            handleAnswer(rxId & 0x1FFFFFFFUL, ((buf[3] * 256) + buf[4]) / 4);
           }
         }
 
@@ -96,6 +96,16 @@ void RPMReader::loop() {
     currentRpm = 0;
     estimator.reset();
   }
+  // The chosen unit does not answer when asked directly: ask all units again.
+  if (direct && now - lastResponse > DIRECT_TIMEOUT_MS) {
+    direct = false;
+    directFailed = true;
+  }
+  // The chosen unit stopped answering (ignition off): choose again from
+  // whichever units answer next.
+  if (sourceId != 0 && now - lastResponse > RESPONSE_TIMEOUT_MS) {
+    forgetSource();
+  }
 
   // Ask again as soon as the car has answered (at most every
   // MIN_REQUEST_INTERVAL_MS), or after RETRY_INTERVAL_MS without an answer.
@@ -105,6 +115,35 @@ void RPMReader::loop() {
     lastRequest = now;
     answered = false;
   }
+}
+
+void RPMReader::handleAnswer(unsigned long canId, int rpm) {
+  unsigned long us = micros();
+  unsigned long now = millis();
+  answerCount++;
+  if (readingListener != nullptr) {
+    // Every answer is recorded, also from the units that are not used.
+    readingListener(canId, rpm, us);
+  }
+  if (sourceId == 0 || (canId == ENGINE_ID && sourceId != ENGINE_ID)) {
+    // First answer, or the engine after another unit: use this unit from now on.
+    // Readings from different units must not be mixed in the estimator.
+    sourceId = canId;
+    sourceSince = now;
+    estimator.reset();
+  }
+  if (canId != sourceId) {
+    return;
+  }
+  // Ask the chosen unit directly: at once for the engine, and for another unit
+  // only once the engine has had time to answer the broadcast.
+  if (!direct && !directFailed && (sourceId == ENGINE_ID || now - sourceSince >= ENGINE_WAIT_MS)) {
+    direct = true;
+  }
+  currentRpm = rpm;
+  lastResponse = now;
+  answered = true;
+  estimator.add(rpm, us);
 }
 
 // Interrupt service routine
