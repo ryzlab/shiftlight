@@ -26,6 +26,29 @@ Linux and Windows. Add `-PinstallerType=<type>` for an installer instead: `dmg` 
 `deb` or `rpm` on Linux, `msi` or `exe` on Windows (needs the WiX toolset). Build on the OS you are
 packaging for, with Gradle running on JDK 17 or newer.
 
+### Building on Windows
+
+Run the commands from the `java` folder with `gradlew.bat` instead of `./gradlew`, with a JDK 17 or
+newer installed (for example Temurin from adoptium.net).
+
+* `gradlew.bat jpackage` builds the folder `build\jpackage\Shiftlight\` with `Shiftlight.exe`. It
+  carries its own Java runtime and needs no WiX: run it from there, or zip the folder to hand it on.
+  There is no Start-menu entry or uninstaller; deleting the folder removes it.
+* `gradlew.bat jpackage -PinstallerType=msi` (or `exe`) builds an installer,
+  `build\jpackage\Shiftlight-<version>.msi`, which adds a Start-menu entry and a desktop shortcut
+  and lets the user pick the install folder. This needs the WiX Toolset.
+
+Installing WiX: JDK 17 and 21 need **WiX 3.x** (3.14 is the latest); WiX 4 and 5 only work with
+JDK 24 or newer (`dotnet tool install --global wix`).
+
+1. Install it with `winget install --id WiXToolset.WiXToolset`, or download `wix314.exe` (or
+   `wix314-binaries.zip`, nothing to install) from github.com/wixtoolset/wix3/releases. If the
+   installer asks for .NET Framework 3.5, turn it on under Control Panel → Programs → Turn Windows
+   features on or off.
+2. Open a new command prompt and run `candle -?`. If it is not found, add the folder holding
+   `candle.exe` (usually `C:\Program Files (x86)\WiX Toolset v3.14\bin`) to `Path` in the user
+   environment variables, and open a new command prompt.
+
 The application icon is drawn in code by `java/packaging/icon/IconGenerator.java`. After changing
 it, regenerate the icon files from the `java/` directory with
 `java packaging/icon/IconGenerator.java`.
