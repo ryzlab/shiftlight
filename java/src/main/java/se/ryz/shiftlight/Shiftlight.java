@@ -38,6 +38,10 @@ import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
 import java.io.File;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 import java.net.URL;
 import java.util.ArrayList;
 import java.util.List;
@@ -62,6 +66,13 @@ public class Shiftlight extends JFrame {
     private final JCheckBox carStatsBox = new JCheckBox("Car");
     private final JLabel carStats = new JLabel();
     private final AtomicBoolean carStatsQueued = new AtomicBoolean();
+    private final JMenuItem recordItem = new JMenuItem("Record RPM…");
+    private volatile boolean recording;
+    // RPM recording state, only used on serialThread.
+    private RpmRecorder recorder;
+    private File recordingFile;
+    private long recordingRenewedAt;
+    private long recordingStatusAt;
     private final SimulatorPanel simulator = new SimulatorPanel(model);
 
     /** All serial communication runs on this thread, one operation at a time. */
@@ -238,6 +249,14 @@ public class Shiftlight extends JFrame {
         JMenu arduino = new JMenu("Arduino");
         arduino.add(item("Program", null, this::program));
         arduino.add(item("Play welcome pattern", null, this::playWelcome));
+        recordItem.addActionListener(e -> {
+            if (recording) {
+                stopRecording();
+            } else {
+                startRecording();
+            }
+        });
+        arduino.add(recordItem);
         arduino.add(item("Show device info", null, this::showDeviceInfo));
         bar.add(arduino);
         return bar;
@@ -451,6 +470,9 @@ public class Shiftlight extends JFrame {
     }
 
     private void closeLink() {
+        if (recorder != null) {
+            finishRecording(-1, "the connection was closed");
+        }
         if (link != null) {
             link.close();
             link = null;
@@ -540,6 +562,120 @@ public class Shiftlight extends JFrame {
                 SwingUtilities.invokeLater(() -> simulator.liveCheckBox().setSelected(false));
             }
         });
+    }
+
+    /** Asks for a CSV file and records the Arduino's RPM readings into it until stopped. */
+    private void startRecording() {
+        String path = portBox.getSelectedPortPath();
+        File dir = config.lastDirectory();
+        JFileChooser chooser = new JFileChooser(dir);
+        chooser.setDialogTitle("Record RPM to");
+        chooser.setFileFilter(new FileNameExtensionFilter("CSV files (*.csv)", "csv"));
+        chooser.setSelectedFile(new File(dir, "rpm-"
+                + LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss")) + ".csv"));
+        if (chooser.showSaveDialog(this) != JFileChooser.APPROVE_OPTION) {
+            return;
+        }
+        File chosen = chooser.getSelectedFile();
+        File f = chosen.getName().toLowerCase().endsWith(".csv") ? chosen
+                : new File(chosen.getParentFile(), chosen.getName() + ".csv");
+        if (f.exists() && JOptionPane.showConfirmDialog(this, f.getName() + " exists. Replace it?", "Record RPM",
+                JOptionPane.OK_CANCEL_OPTION) != JOptionPane.OK_OPTION) {
+            return;
+        }
+        config.setLastDirectory(f.getAbsoluteFile().getParentFile());
+        recording = true;
+        recordItem.setText("Stop recording RPM");
+        serialThread.submit(() -> {
+            try {
+                ArduinoLink l = link(path);
+                recorder = new RpmRecorder(Files.newBufferedWriter(f.toPath(), StandardCharsets.UTF_8));
+                recordingFile = f;
+                l.startLog(recorder::accept);
+                recordingRenewedAt = recordingStatusAt = System.currentTimeMillis();
+                setStatus("Recording RPM to " + f.getName() + "…");
+                serialThread.submit(this::pumpRecording);
+            } catch (IOException e) {
+                String message = e.getMessage() != null && e.getMessage().contains("unknown cmd")
+                        ? "Upload the new firmware to the Arduino to record RPM." : e.getMessage();
+                finishRecording(-1, null);
+                SwingUtilities.invokeLater(() -> JOptionPane.showMessageDialog(this,
+                        "Could not start recording:\n" + message, "Record RPM", JOptionPane.ERROR_MESSAGE));
+            }
+        });
+    }
+
+    /** One slice of recording on serialThread; queues the next so other serial work can run in between. */
+    private void pumpRecording() {
+        if (recorder == null || link == null) {
+            return;
+        }
+        try {
+            link.readLog(100);
+            long now = System.currentTimeMillis();
+            if (now - recordingRenewedAt >= 1000) {
+                link.startLog(recorder::accept);   // the firmware stops after 3 s without renewal
+                recordingRenewedAt = now;
+            }
+            if (recorder.error() != null) {
+                throw recorder.error();
+            }
+            if (now - recordingStatusAt >= 500) {
+                recordingStatusAt = now;
+                setStatus("Recording RPM to " + recordingFile.getName() + ": " + recorder.readings()
+                        + " readings, " + recorder.frames() + " frame values");
+            }
+            serialThread.submit(this::pumpRecording);
+        } catch (IOException e) {
+            boolean fileFailed = recorder.error() != null;
+            finishRecording(-1, e.getMessage());
+            if (!fileFailed) {
+                closeLink();   // the connection failed
+            }
+        }
+    }
+
+    private void stopRecording() {
+        serialThread.submit(() -> {
+            if (recorder == null) {
+                return;
+            }
+            int dropped = -1;
+            try {
+                if (link != null) {
+                    dropped = link.stopLog();
+                }
+            } catch (IOException e) {
+                // the file is still worth keeping
+            }
+            finishRecording(dropped, null);
+        });
+    }
+
+    /** Closes the recording file and reports what was recorded. On serialThread. */
+    private void finishRecording(int dropped, String reason) {
+        RpmRecorder r = recorder;
+        File f = recordingFile;
+        recorder = null;
+        recordingFile = null;
+        recording = false;
+        SwingUtilities.invokeLater(() -> recordItem.setText("Record RPM…"));
+        if (r == null) {
+            return;
+        }
+        String text = "Recorded " + r.readings() + " readings and " + r.frames() + " frame values to " + f.getName();
+        if (dropped > 0) {
+            text += " (" + dropped + " lines skipped by the Arduino)";
+        }
+        try {
+            r.close();
+        } catch (IOException e) {
+            text = "Could not finish " + f.getName() + ": " + e.getMessage();
+        }
+        if (reason != null) {
+            text += "; stopped because " + reason;
+        }
+        setStatus(text);
     }
 
     /** Asks the Arduino for its RPM polling statistics and shows them; at most one request waiting. */

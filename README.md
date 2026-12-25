@@ -61,6 +61,19 @@ except that the axis is time instead of RPM:
   the last second, how many the car answered, and the last RPM it reported. "No answer from the car"
   or requests "not sent" point at the CAN wiring, speed or crystal setting. Ticking it connects to
   the Arduino, which restarts an Uno (not a Nano R4).
+* **Arduino → Record RPM…** records what the Arduino reads from the car into a CSV file until
+  **Stop recording RPM**, to look for jumps or noise in the readings:
+
+  ```
+  time_ms,kind,can_id,rpm
+  0.000,reading,7E8,845
+  3.120,frame,,847
+  ```
+
+  `reading` is an answer from the car, with the CAN ID of the control unit that sent it (more than
+  one ID means several units answer). `frame` is the RPM the LEDs were drawn with, whenever it
+  changed: the reading extrapolated to that moment. If both are steady while the LEDs flicker, look
+  at the wiring (ground, data line, power) instead.
 
 **File** menu: New, Open, Save and Save As. Files are JSON. The open and save dialogs start in the
 folder last used, and at start the application opens the file last opened or saved (a new
@@ -160,6 +173,7 @@ are ignored. At startup the firmware prints `{"ready":true}`.
 | `{"cmd":"rpm","rpm":4500}` | Simulated RPM for 2 s (live preview); `-1` returns to normal |
 | `{"cmd":"time","ms":1200}` | Show the welcome pattern at this time for 2 s (live preview); `-1` returns to normal |
 | `{"cmd":"play"}` | Play the stored welcome pattern now |
+| `{"cmd":"log","on":true}` | Start or renew RPM recording (it stops by itself 3 s after the last renewal; `"on":false` stops it). The reply's `dropped` counts lines skipped because the serial buffer was full. While on, the firmware sends `{"r":[micros,canId,rpm]}` for every answer from the car and `{"f":[micros,rpm]}` when the RPM used for the LEDs changes |
 | `{"cmd":"stats"}` | RPM polling in the last second: `{"ok":true,"can":true,"requests":42,"answers":42,"failed":0,"rpm":3150}` (`failed`: requests the CAN controller could not send; `rpm`: last answer, -1 = none) |
 
 Before each command the desktop application sends a single newline and waits briefly. Updating the

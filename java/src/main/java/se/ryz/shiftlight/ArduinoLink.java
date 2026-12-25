@@ -28,6 +28,10 @@ import java.util.function.Consumer;
  * {"cmd":"play"}                                    -> {"ok":true}   (play the welcome pattern now)
  * {"cmd":"stats"}  -> {"ok":true,"can":true,"requests":42,"answers":42,"failed":0,"rpm":3150}
  *                     (RPM requests to the car in the last second; rpm is the last answer, -1 = none)
+ * {"cmd":"log","on":true}                           -> {"ok":true,"dropped":0}
+ *     (RPM recording, renewed at least every 3 s: the firmware then sends {"r":[micros,canId,rpm]}
+ *      for every answer from the car and {"f":[micros,rpm]} when the RPM used for the LEDs changes;
+ *      "on":false stops it, "dropped" counts lines skipped because the serial buffer was full)
  * </pre>
  * "leds" in an effect is a hex bit mask: bit n is LED n+1. The shift light effects are sent first,
  * then the welcome effects, whose "rpm" pair holds start and end time in ms.
@@ -42,6 +46,8 @@ public class ArduinoLink implements Closeable {
     private final SerialPort port;
     private final StringBuilder buffer = new StringBuilder();
     private JsonObject info;
+    /** Receives RPM recording lines ({"r":...} and {"f":...}), also those that arrive during send(). */
+    private Consumer<String> logListener;
 
     private ArduinoLink(SerialPort port) {
         this.port = port;
@@ -111,7 +117,13 @@ public class ArduinoLink implements Closeable {
         // drop serial bytes) as soon as it sees traffic.
         write("\n");
         sleep(15);
-        buffer.setLength(0);
+        if (logListener == null) {
+            buffer.setLength(0);
+        } else {
+            // While recording, earlier output is recording lines: pass on the complete ones and
+            // keep a partial last line, which the next read completes.
+            passOnLogLines();
+        }
         write(cmd + "\n");
         long deadline = System.currentTimeMillis() + timeoutMs;
         while (true) {
@@ -120,6 +132,12 @@ public class ArduinoLink implements Closeable {
                 throw new IOException("Timeout waiting for answer to " + cmd.get("cmd").getAsString());
             }
             if (!line.startsWith("{")) {
+                continue;
+            }
+            if (isLogLine(line)) {
+                if (logListener != null) {
+                    logListener.accept(line);
+                }
                 continue;
             }
             JsonObject answer;
@@ -226,6 +244,61 @@ public class ArduinoLink implements Closeable {
             text.append(" · ").append(rpm).append(" rpm");
         }
         return text.toString();
+    }
+
+    /**
+     * Starts RPM recording, or renews it (the firmware stops after 3 s without renewal). Recording
+     * lines go to listener, during {@link #readLog} and also while other commands are sent.
+     * Returns how many lines the firmware has skipped so far.
+     */
+    public int startLog(Consumer<String> listener) throws IOException {
+        logListener = listener;
+        JsonObject cmd = command("log");
+        cmd.addProperty("on", true);
+        return dropped(send(cmd, 700));
+    }
+
+    /** Stops RPM recording and passes on the lines still on their way. Returns the skipped lines. */
+    public int stopLog() throws IOException {
+        try {
+            JsonObject cmd = command("log");
+            cmd.addProperty("on", false);
+            int dropped = dropped(send(cmd, 700));
+            readLog(50);
+            return dropped;
+        } finally {
+            logListener = null;
+        }
+    }
+
+    /** Reads recording lines for up to ms milliseconds, passing them to the listener. */
+    public void readLog(long ms) throws IOException {
+        long deadline = System.currentTimeMillis() + ms;
+        String line;
+        while ((line = readLine(deadline)) != null) {
+            if (logListener != null && isLogLine(line)) {
+                logListener.accept(line);
+            }
+        }
+    }
+
+    private static int dropped(JsonObject reply) {
+        return reply.has("dropped") ? reply.get("dropped").getAsInt() : 0;
+    }
+
+    private static boolean isLogLine(String line) {
+        return line.startsWith("{\"r\":") || line.startsWith("{\"f\":");
+    }
+
+    private void passOnLogLines() {
+        int nl;
+        while ((nl = buffer.indexOf("\n")) >= 0) {
+            String line = buffer.substring(0, nl).trim();
+            buffer.delete(0, nl + 1);
+            if (isLogLine(line)) {
+                logListener.accept(line);
+            }
+        }
     }
 
     /** Plays the stored welcome pattern, as at power on. */

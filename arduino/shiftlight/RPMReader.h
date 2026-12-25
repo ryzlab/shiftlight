@@ -20,6 +20,7 @@ class RPMReader {
     unsigned long statsStart;
     uint16_t requestCount, answerCount, failedCount;
     uint16_t requestRate, answerRate, failedRate;
+    void (*readingListener)(unsigned long canId, int rpm, unsigned long micros);
     // A new request is sent as soon as the previous one is answered, but no
     // more often than this, to keep the load on the car's CAN bus down.
     static const unsigned long MIN_REQUEST_INTERVAL_MS = 20;
@@ -47,6 +48,11 @@ class RPMReader {
     uint16_t requestsPerSecond() const { return requestRate; }
     uint16_t answersPerSecond() const { return answerRate; }
     uint16_t failedPerSecond() const { return failedRate; }
+    // Called for every RPM answer, with the CAN ID of the control unit that
+    // sent it and the micros() time it was handled (for RPM recording).
+    void setReadingListener(void (*listener)(unsigned long canId, int rpm, unsigned long micros)) {
+      readingListener = listener;
+    }
 
   private:
     static void MCP_ISR();

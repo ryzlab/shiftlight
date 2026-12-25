@@ -10,6 +10,7 @@ RPMReader::RPMReader(byte csPin, byte intPin) : CAN(csPin), intPin(intPin) {
   statsStart = 0;
   requestCount = answerCount = failedCount = 0;
   requestRate = answerRate = failedRate = 0;
+  readingListener = nullptr;
 }
 
 bool RPMReader::init() {
@@ -76,7 +77,11 @@ void RPMReader::loop() {
             lastResponse = millis();
             answered = true;
             answerCount++;
-            estimator.add(rpm, micros());
+            unsigned long us = micros();
+            estimator.add(rpm, us);
+            if (readingListener != nullptr) {
+              readingListener(rxId & 0x1FFFFFFFUL, rpm, us);
+            }
           }
         }
 

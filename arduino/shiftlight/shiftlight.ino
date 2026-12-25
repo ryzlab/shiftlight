@@ -14,6 +14,16 @@
 #include <Adafruit_NeoPixel.h>
 #include "Effects.h"
 
+// On Arduino Nano R4:
+// MCP2515         Arduino Nano R4
+// INT             2
+// SCK             13
+// SI              11 MOSI
+// SO              12 MISO
+// CS              10
+// CS              10
+
+
 const long BAUD_RATE = 115200;
 const int CS_PIN = 10;   // MCP2515 CS pin
 const int INT_PIN = 2;   // MCP2515 INT pin
@@ -31,6 +41,9 @@ const unsigned long SERIAL_QUIET_MS = 100;
 // An RPM or welcome time sent from the desktop simulator overrides normal
 // operation this long.
 const unsigned long SIMULATION_TIMEOUT_MS = 2000;
+// RPM recording stops by itself when the desktop app has not renewed it for
+// this long, so the firmware never keeps writing to a port nobody reads.
+const unsigned long LOG_TIMEOUT_MS = 3000;
 
 RPMReader rpmReader(CS_PIN, INT_PIN);
 Adafruit_NeoPixel strip(0, LED_PIN, NEO_RGB + NEO_KHZ800);
@@ -50,6 +63,13 @@ unsigned long lastSerialByteAt = 0;
 bool commandPending = false;  // bytes received since the last handled command
 unsigned long lastFrameAt = 0;
 bool showPending = true;
+
+// RPM recording ("log" command): one line per CAN answer, {"r":[micros,canId,rpm]},
+// and one per frame whose RPM differs from the last one, {"f":[micros,rpm]}.
+bool logging = false;
+unsigned long logRenewedAt = 0;
+unsigned long logDropped = 0;  // lines skipped because the serial buffer was full
+long lastLoggedRpm = -1;
 
 const int LINE_SIZE = 192;
 char line[LINE_SIZE];
@@ -173,6 +193,48 @@ void simulate(SimulationKind kind, long value) {
 void startWelcome();
 void showNow();
 
+// Writes a recording line only if it fits in the serial buffer: blocking here
+// would stall the LEDs, and on native USB it can block for good.
+void logLine(const char* text) {
+  int length = (int)strlen(text) + 2;
+  if (Serial.availableForWrite() < length) {
+    logDropped++;
+    return;
+  }
+  Serial.println(text);
+}
+
+void logReading(unsigned long canId, int rpm, unsigned long us) {
+  if (!logging) return;
+  char text[48];
+  snprintf(text, sizeof text, "{\"r\":[%lu,%lu,%d]}", us, canId, rpm);
+  logLine(text);
+}
+
+void logFrameRpm(int rpm) {
+  if (!logging || rpm == lastLoggedRpm) return;
+  lastLoggedRpm = rpm;
+  char text[40];
+  snprintf(text, sizeof text, "{\"f\":[%lu,%d]}", (unsigned long)micros(), rpm);
+  logLine(text);
+}
+
+// {"cmd":"log","on":true} starts or renews recording, "on":false stops it.
+void handleLog(JsonDocument& doc) {
+  bool on = doc["on"] | false;
+  if (on && !logging) {
+    logDropped = 0;
+    lastLoggedRpm = -1;
+  }
+  logging = on;
+  logRenewedAt = millis();
+  JsonDocument reply;
+  reply["ok"] = true;
+  reply["dropped"] = logDropped;
+  serializeJson(reply, Serial);
+  Serial.println();
+}
+
 void handleLine(char* text) {
   JsonDocument doc;
   DeserializationError err = deserializeJson(doc, text);
@@ -214,6 +276,8 @@ void handleLine(char* text) {
     simulate(SIM_WELCOME, ms > MAX_WELCOME_MS ? MAX_WELCOME_MS : ms);
     showNow();
     replyOk();
+  } else if (strcmp(cmd, "log") == 0) {
+    handleLog(doc);
   } else if (strcmp(cmd, "play") == 0) {
     simulation = SIM_NONE;
     startWelcome();
@@ -275,12 +339,15 @@ bool renderFrame(unsigned long now) {
     }
     welcomePlaying = false;
   }
-  return effects.render(false, currentRpm(), now);
+  int rpm = currentRpm();
+  logFrameRpm(rpm);
+  return effects.render(false, rpm, now);
 }
 
 void setup() {
   Serial.begin(BAUD_RATE);
   canOk = rpmReader.init();
+  rpmReader.setReadingListener(logReading);
   strip.begin();
   effects.load();
   strip.clear();
@@ -318,6 +385,9 @@ void loop() {
   }
 
   unsigned long now = millis();
+  if (logging && now - logRenewedAt > LOG_TIMEOUT_MS) {
+    logging = false;
+  }
   if (now - lastFrameAt >= FRAME_MS) {
     bool serialBusy = commandPending && now - lastSerialByteAt < SERIAL_QUIET_MS;
     frame(now, !serialBusy);
