@@ -1,3 +1,6 @@
+// Copyright (c) 2025-2026 ryzlab
+// SPDX-License-Identifier: MIT
+
 // Host test for RpmEstimator (runs on a computer, not on the Arduino).
 // From the repository root:
 //   c++ -std=c++11 -Wall -Iarduino/shiftlight arduino/test/rpm_estimator_test.cpp -o /tmp/rpm_estimator_test && /tmp/rpm_estimator_test

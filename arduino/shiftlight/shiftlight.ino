@@ -1,3 +1,6 @@
+// Copyright (c) 2025-2026 ryzlab
+// SPDX-License-Identifier: MIT
+
 // Shift light firmware.
 //
 // Reads the engine RPM from the CAN bus and drives an APA-106 LED strip

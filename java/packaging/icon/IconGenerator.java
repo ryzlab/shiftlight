@@ -1,3 +1,6 @@
+// Copyright (c) 2025-2026 ryzlab
+// SPDX-License-Identifier: MIT
+
 import javax.imageio.ImageIO;
 import java.awt.BasicStroke;
 import java.awt.Color;

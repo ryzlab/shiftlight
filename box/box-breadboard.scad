@@ -1,3 +1,6 @@
+// Copyright (c) 2025-2026 ryzlab
+// SPDX-License-Identifier: MIT
+
 thickness=2;
 width = 105;
 depth = 45;

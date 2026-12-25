@@ -1,3 +1,6 @@
+// Copyright (c) 2025-2026 ryzlab
+// SPDX-License-Identifier: MIT
+
 plugins {
     id 'java'
     id 'application'
@@ -39,9 +42,20 @@ jar {
         )
     }
     
-    // Create a fat JAR with all dependencies
+    // License texts: Shiftlight's own and those of the bundled libraries (see THIRD-PARTY-NOTICES.md).
+    into('META-INF') {
+        from('../LICENSE', '../THIRD-PARTY-NOTICES.md')
+        from('packaging/licenses/Apache-2.0.txt') {
+            rename { 'LICENSE-Apache-2.0.txt' }
+        }
+    }
+
+    // Create a fat JAR with all dependencies. Their own META-INF license files would collide with
+    // the ones above (only the first copy is kept), so they are left out; the texts are included above.
     from {
-        configurations.runtimeClasspath.collect { it.isDirectory() ? it : zipTree(it) }
+        configurations.runtimeClasspath.collect {
+            it.isDirectory() ? it : zipTree(it).matching { exclude 'META-INF/LICENSE*', 'META-INF/NOTICE*' }
+        }
     }
     
     duplicatesStrategy = DuplicatesStrategy.EXCLUDE

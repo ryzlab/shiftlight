@@ -1,3 +1,6 @@
+// Copyright (c) 2025-2026 ryzlab
+// SPDX-License-Identifier: MIT
+
 package se.ryz.shiftlight;
 
 import com.google.gson.JsonObject;

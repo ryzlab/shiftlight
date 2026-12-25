@@ -1,3 +1,6 @@
+// Copyright (c) 2025-2026 ryzlab
+// SPDX-License-Identifier: MIT
+
 #include "RPMReader.h"
 
 RPMReader::RPMReader(byte csPin, byte intPin) : CAN(csPin), intPin(intPin) {

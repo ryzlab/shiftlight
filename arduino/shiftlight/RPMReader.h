@@ -1,3 +1,6 @@
+// Copyright (c) 2025-2026 ryzlab
+// SPDX-License-Identifier: MIT
+
 #ifndef RPMReader_h
 #define RPMReader_h
 
