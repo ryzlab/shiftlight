@@ -21,10 +21,25 @@ cd java
 ```
 
 `./gradlew jpackage` builds a stand-alone application that needs no installed Java, using the
-JDK's `jpackage` tool: `build/jpackage/Shiftlight.app` on macOS and `build/jpackage/Shiftlight/` on
-Linux and Windows. Add `-PinstallerType=<type>` for an installer instead: `dmg` or `pkg` on macOS,
-`deb` or `rpm` on Linux, `msi` or `exe` on Windows (needs the WiX toolset). Build on the OS you are
-packaging for, with Gradle running on JDK 17 or newer.
+JDK's `jpackage` tool. Add `-PinstallerType=<type>` for an installer instead. Build on the OS you
+are packaging for, with Gradle running on JDK 17 or newer. Run the commands from `java/`; results
+land in `java/build/jpackage/`:
+
+| Platform | Command | Result |
+|---|---|---|
+| macOS | `./gradlew jpackage` | `Shiftlight.app` |
+| | `./gradlew jpackage -PinstallerType=dmg` (or `pkg`) | `Shiftlight-<version>.dmg` (or `.pkg`) |
+| Linux | `./gradlew jpackage` | `Shiftlight/`, run `Shiftlight/bin/Shiftlight` |
+| | `./gradlew jpackage -PinstallerType=deb` | `shiftlight_<version>-1_amd64.deb` |
+| | `./gradlew jpackage -PinstallerType=rpm` | `shiftlight-<version>-1.x86_64.rpm` |
+| Windows | `gradlew.bat jpackage` | `Shiftlight\Shiftlight.exe` |
+| | `gradlew.bat jpackage -PinstallerType=msi` (or `exe`) | `Shiftlight-<version>.msi` (or `.exe`) |
+
+`<version>` is the version in `java/build.gradle`. Each `jpackage` run empties `build/jpackage/`
+first, so copy an installer elsewhere before building again. On Linux, `.deb` needs `dpkg-deb` and
+`fakeroot`, and `.rpm` needs `rpmbuild` (the `rpm-build` package). Windows installers need the WiX
+Toolset, see below. The app is not signed: on another Mac, open it the first time with right-click
+→ **Open**.
 
 ### Building on Windows
 
