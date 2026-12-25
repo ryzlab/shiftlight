@@ -140,8 +140,11 @@ different values: in a Toyota hybrid four units do, three of them in 32 RPM step
 made the LEDs flicker. The firmware therefore uses one unit: the engine (answer ID 0x7E8), or if it
 does not answer within a second, the first unit that did. From then on it asks that unit alone
 (answer ID − 8, e.g. 0x7E0), and goes back to asking all units, still using only the chosen one, if
-it gets no answer that way. When the chosen unit is silent for a second (ignition off), it chooses
-again. The **Car** readout shows the unit used, e.g. `1312 rpm from 7E8`.
+it gets no answer that way. If the chosen unit stops answering while others still do, one of them
+takes over after 0.6 s, so the LEDs keep showing RPM. While a unit other than the engine is used,
+all units are asked every 2 s, and the engine takes over as soon as it answers (for example when it
+starts up later than the others). When no unit answers for a second (ignition off), RPM is 0 and
+the firmware chooses again. The **Car** readout shows the unit used, e.g. `1312 rpm from 7E8`.
 
 Between readings the firmware estimates the RPM from its recent rate of
 change, so the LEDs move smoothly and climbing RPM shows up sooner; it extrapolates at most 100 ms

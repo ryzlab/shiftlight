@@ -17,8 +17,20 @@ RPMReader::RPMReader(byte csPin, byte intPin) : CAN(csPin), intPin(intPin) {
 void RPMReader::forgetSource() {
   sourceId = 0;
   sourceSince = 0;
+  lastEngineCheck = 0;
   direct = false;
   directFailed = false;
+}
+
+// Uses this unit's answers from now on. Readings from different units must not
+// be mixed in the estimator, so its history starts afresh.
+void RPMReader::useSource(unsigned long canId, unsigned long now) {
+  sourceId = canId;
+  sourceSince = now;
+  lastEngineCheck = now;
+  direct = false;
+  directFailed = false;
+  estimator.reset();
 }
 
 bool RPMReader::init() {
@@ -38,7 +50,14 @@ bool RPMReader::init() {
 void RPMReader::requestRPM() {
   // Mode 01, PID 0C = RPM
   byte txData[8] = {0x02, 0x01, 0x0C, 0, 0, 0, 0, 0};
-  unsigned long id = direct ? sourceId - 8 : BROADCAST_ID;
+  // While a unit other than the engine is used, ask all units now and then,
+  // so the engine is noticed when it answers (e.g. it started up later).
+  unsigned long now = millis();
+  bool engineCheck = direct && sourceId != ENGINE_ID && now - lastEngineCheck >= ENGINE_CHECK_MS;
+  if (engineCheck) {
+    lastEngineCheck = now;
+  }
+  unsigned long id = direct && !engineCheck ? sourceId - 8 : BROADCAST_ID;
   if (CAN.sendMsgBuf(id, 0, 8, txData) == CAN_OK) {
     requestCount++;
   } else {
@@ -125,12 +144,12 @@ void RPMReader::handleAnswer(unsigned long canId, int rpm) {
     // Every answer is recorded, also from the units that are not used.
     readingListener(canId, rpm, us);
   }
-  if (sourceId == 0 || (canId == ENGINE_ID && sourceId != ENGINE_ID)) {
-    // First answer, or the engine after another unit: use this unit from now on.
-    // Readings from different units must not be mixed in the estimator.
-    sourceId = canId;
-    sourceSince = now;
-    estimator.reset();
+  bool engineReturns = canId == ENGINE_ID && sourceId != ENGINE_ID;
+  bool sourceSilent = sourceId != 0 && canId != sourceId && now - lastResponse > FAILOVER_MS;
+  if (sourceId == 0 || engineReturns || sourceSilent) {
+    // First answer, the engine after another unit, or a unit that still
+    // answers while the chosen one has gone quiet.
+    useSource(canId, now);
   }
   if (canId != sourceId) {
     return;

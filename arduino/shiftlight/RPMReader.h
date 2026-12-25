@@ -17,9 +17,13 @@ class RPMReader {
     // Several control units may answer the broadcast request, with slightly
     // different values (a Toyota hybrid: four, three of them in 32 RPM steps).
     // Only one of them is used: the engine (ENGINE_ID) if it answers, else the
-    // first that answered. 0 = none chosen yet.
+    // first that answered. 0 = none chosen yet. If the chosen unit falls
+    // silent while others answer, one of them takes over; while a unit other
+    // than the engine is used, all units are asked every ENGINE_CHECK_MS so
+    // the engine takes over again as soon as it answers.
     unsigned long sourceId;
-    unsigned long sourceSince;  // when a unit other than the engine was chosen
+    unsigned long sourceSince;  // when the unit was chosen
+    unsigned long lastEngineCheck;
     // Once chosen, the request goes to that unit only (its request ID is the
     // answer ID - 8), so the others stay quiet. If it does not answer that way,
     // requests go back to all units, still using only the chosen one.
@@ -46,6 +50,12 @@ class RPMReader {
     static const unsigned long ENGINE_WAIT_MS = 1000;
     // A unit asked directly that stays silent this long is asked via broadcast again.
     static const unsigned long DIRECT_TIMEOUT_MS = 300;
+    // Another unit takes over when the chosen one has been silent this long
+    // (longer than DIRECT_TIMEOUT_MS plus a retry, so a unit that only ignores
+    // direct requests is not replaced).
+    static const unsigned long FAILOVER_MS = 600;
+    // How often all units are asked while a unit other than the engine is used.
+    static const unsigned long ENGINE_CHECK_MS = 2000;
 
   public:
     // Creates an instance of RPMReader
@@ -81,6 +91,7 @@ class RPMReader {
     void requestRPM();
     void handleAnswer(unsigned long canId, int rpm);
     void forgetSource();
+    void useSource(unsigned long canId, unsigned long now);
 };
 
 #endif
