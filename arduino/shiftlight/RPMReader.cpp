@@ -1,7 +1,5 @@
 #include "RPMReader.h"
 
-volatile bool RPMReader::canMsgReceived = false;
-
 RPMReader::RPMReader(byte csPin, byte intPin) : CAN(csPin), intPin(intPin) {
   currentRpm = -1;
   lastRequest = 0;
@@ -35,12 +33,21 @@ void RPMReader::useSource(unsigned long canId, unsigned long now) {
 
 bool RPMReader::init() {
   if (CAN.begin(MCP_STDEXT, CAN_500KBPS, MCP_8MHZ) == CAN_OK) {
+    // Accept only OBD-II answers (standard IDs 0x7E8-0x7EF) into the receive
+    // buffers. Everything else the car sends, a lot with the engine running,
+    // is dropped by the MCP2515 itself. Standard IDs go in bits 16-26 here;
+    // the low 16 bits (first two data bytes) are not compared.
+    const unsigned long ANSWER_MASK = 0x07F80000UL;
+    const unsigned long ANSWER_FILTER = 0x07E80000UL;
+    CAN.init_Mask(0, 0, ANSWER_MASK);
+    CAN.init_Filt(0, 0, ANSWER_FILTER);
+    CAN.init_Filt(1, 0, ANSWER_FILTER);
+    CAN.init_Mask(1, 0, ANSWER_MASK);
+    for (byte f = 2; f <= 5; f++) {
+      CAN.init_Filt(f, 0, ANSWER_FILTER);
+    }
+    pinMode(intPin, INPUT_PULLUP);
     CAN.setMode(MCP_NORMAL);
-    delay(100);
-
-    // Attach INT pin
-    pinMode(intPin, INPUT);
-    attachInterrupt(digitalPinToInterrupt(intPin), RPMReader::MCP_ISR, FALLING);
     return true;
   }
   // Keep running without CAN so the LEDs can still be programmed and simulated.
@@ -86,9 +93,11 @@ void RPMReader::loop() {
     }
   }
 
-  // Handle incoming CAN frames
-  if (canMsgReceived) {
-    canMsgReceived = false;
+  // Read received frames whenever INT is low. Checking the level, not waiting
+  // for a falling edge, matters: if messages arrive before the first check (a
+  // busy bus at power on, e.g. a restart while the engine is cranking), INT is
+  // already low and no edge ever comes, so an edge interrupt would never fire.
+  if (digitalRead(intPin) == LOW) {
 
     long unsigned rxId;
     unsigned char len;
@@ -164,11 +173,3 @@ void RPMReader::handleAnswer(unsigned long canId, int rpm) {
   answered = true;
   estimator.add(rpm, us);
 }
-
-// Interrupt service routine
-void RPMReader::MCP_ISR() {
-  canMsgReceived = true;
-}
-
-
-

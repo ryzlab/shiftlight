@@ -131,7 +131,8 @@ welcome pattern.
 *Adafruit NeoPixel*, *ArduinoJson* (7.x) and *mcp_can*.
 
 Pins: LED data on D4, MCP2515 CS on D10 and INT on D2 (see the top of `shiftlight.ino`). The CAN
-bus runs at 500 kbit/s and RPM is requested with OBD-II PID 0x0C. A new request goes out as soon as
+bus runs at 500 kbit/s and RPM is requested with OBD-II PID 0x0C. The MCP2515's filters let only
+OBD-II answers (IDs 0x7E8–0x7EF) through, and the firmware reads them whenever INT is low. A new request goes out as soon as
 the car answers the previous one, at most every 20 ms (50 times a second); without an answer it is
 repeated after 100 ms.
 

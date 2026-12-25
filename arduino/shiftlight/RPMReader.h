@@ -9,8 +9,7 @@ class RPMReader {
   private:
     MCP_CAN CAN;
     volatile int currentRpm;
-    byte intPin;
-    static volatile bool canMsgReceived;
+    byte intPin;  // MCP2515 INT: low while a received message waits to be read
     unsigned long lastRequest;
     unsigned long lastResponse;
     bool answered;  // an RPM response arrived since the last request
@@ -87,7 +86,6 @@ class RPMReader {
     }
 
   private:
-    static void MCP_ISR();
     void requestRPM();
     void handleAnswer(unsigned long canId, int rpm);
     void forgetSource();
